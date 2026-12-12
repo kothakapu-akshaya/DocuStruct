@@ -6,10 +6,11 @@ one router under the configured API prefix.
 
 from fastapi import APIRouter
 
-from app.api.routes import health, ocr
+from app.api.routes import classification, health, ocr
 
 api_router = APIRouter()
 api_router.include_router(health.router)
 api_router.include_router(ocr.router)
+api_router.include_router(classification.router)
 
 __all__ = ["api_router"]

@@ -6,9 +6,12 @@ single-user local installation bound to loopback.
 """
 
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 
 class Settings(BaseSettings):
@@ -47,8 +50,15 @@ class Settings(BaseSettings):
     preprocess_target_min_side: int = 1400
     preprocess_max_side: int = 3000
 
-    # Local model cache (ignored by Git)
-    model_cache_dir: str = "model-cache"
+    # Local model cache (ignored by Git). Resolved from the repository root so
+    # the API behaves the same whether it is started from backend/ or the root.
+    model_cache_dir: str = str(_PROJECT_ROOT / "model-cache")
+
+    # Document classification (Phase 4)
+    classification_model_dir: str = str(_PROJECT_ROOT / "model-cache" / "classification")
+    classification_review_threshold: float = 0.55
+    classification_margin_threshold: float = 0.08
+    classification_max_text_chars: int = 200_000
 
     allowed_origins: list[str] = Field(
         default_factory=lambda: [
