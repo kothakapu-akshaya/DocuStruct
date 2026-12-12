@@ -56,6 +56,88 @@ def png_bytes(image: Image.Image) -> bytes:
     return buffer.getvalue()
 
 
+def ocr_from_lines(
+    lines: list[str],
+    *,
+    confidence: float = 0.96,
+    line_height: int = 40,
+    char_width: int = 12,
+    left: int = 50,
+    top: int = 50,
+):
+    """Build a synthetic OcrResult with deterministic monospace geometry.
+
+    This exercises the layout-aware extractor without running an OCR engine.
+    """
+
+    from app.services.ocr.types import BBox, OcrLine, OcrResult, OcrToken
+
+    result: list[OcrLine] = []
+    for index, text in enumerate(lines):
+        if not text:
+            continue
+        tokens: list[OcrToken] = []
+        cursor = 0
+        for word in text.split():
+            start = text.find(word, cursor)
+            if start < 0:
+                start = cursor
+            cursor = start + len(word)
+            x0 = left + start * char_width
+            tokens.append(
+                OcrToken(
+                    text=word,
+                    confidence=confidence,
+                    bbox=BBox(
+                        x0,
+                        top + index * line_height,
+                        x0 + len(word) * char_width,
+                        top + index * line_height + line_height - 8,
+                    ),
+                )
+            )
+        bbox = BBox(
+            left,
+            top + index * line_height,
+            left + max(1, len(text)) * char_width,
+            top + index * line_height + line_height - 8,
+        )
+        result.append(
+            OcrLine(
+                text=text,
+                confidence=confidence,
+                bbox=bbox,
+                tokens=tuple(tokens),
+            )
+        )
+    return OcrResult(engine="synthetic", lines=result, duration_ms=1.0)
+
+
+def make_invoice_image() -> Image.Image:
+    """Render a synthetic itemised invoice with consistent arithmetic."""
+
+    image = Image.new("RGB", (1654, 2339), (255, 255, 255))
+    draw = ImageDraw.Draw(image)
+    regular, bold = _fonts()
+    lines = [
+        ("ACME SUPPLIES", bold, 26),
+        ("Invoice No: INV-2026-0042", regular, 26),
+        ("Date: 2026-12-01", regular, 26),
+        ("Bill To: Blue Oak Ltd", regular, 26),
+        ("Description        Qty   Unit Price   Amount", regular, 24),
+        ("Printer paper        2       12.50      25.00", regular, 24),
+        ("Blue pens           10        1.20      12.00", regular, 24),
+        ("Subtotal: 37.00", regular, 26),
+        ("Tax (10.0%): 3.70", regular, 26),
+        ("Total Due: 40.70", regular, 26),
+    ]
+    y = 120
+    for text, font, _size in lines:
+        draw.text((120, y), text, fill=(0, 0, 0), font=font)
+        y += 80
+    return image
+
+
 def pdf_bytes(images: list[Image.Image]) -> bytes:
     """Build a multi-page PDF (one image per page) with reportlab."""
 
