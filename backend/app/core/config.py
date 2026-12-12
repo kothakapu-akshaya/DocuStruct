@@ -60,6 +60,11 @@ class Settings(BaseSettings):
     classification_margin_threshold: float = 0.08
     classification_max_text_chars: int = 200_000
 
+    # Structured extraction and financial validation (Phase 5)
+    extraction_confidence_threshold: float = 0.60
+    extraction_money_tolerance: float = 0.02
+    extraction_max_line_items: int = 500
+
     allowed_origins: list[str] = Field(
         default_factory=lambda: [
             "http://127.0.0.1:5173",
