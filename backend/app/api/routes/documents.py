@@ -1,0 +1,434 @@
+"""Persistent document library: CRUD, search, corrections and export."""
+
+from __future__ import annotations
+
+import math
+from datetime import date
+from pathlib import Path
+from typing import Literal
+
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+)
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.core import config as config_module
+from app.db import repository
+from app.db.session import get_db
+from app.services import classification as classifier
+from app.services import library
+from app.services.classification.labels import LABELS
+from app.services.export import EXPORT_FORMATS, export_filename, export_records
+from app.services.ocr import DocumentError, OcrEngineError
+
+router = APIRouter(tags=["documents"])
+
+VALIDATION_STATUSES = ("ok", "mismatch", "insufficient_data", "not_applicable")
+_SORT_FIELDS = ("created_at", "updated_at", "filename", "category", "validation_status")
+
+
+class FieldCorrectionInput(BaseModel):
+    field: str = Field(min_length=1, max_length=64)
+    value: str | None = Field(default=None, max_length=1000)
+
+
+class LineItemCorrectionInput(BaseModel):
+    index: int = Field(ge=0, le=10_000)
+    description: str | None = Field(default=None, max_length=2000)
+    quantity: str | None = Field(default=None, max_length=64)
+    unit_price: str | None = Field(default=None, max_length=64)
+    amount: str | None = Field(default=None, max_length=64)
+
+
+class CorrectionRequest(BaseModel):
+    category: Literal["invoice", "bill", "receipt", "general_document"] | None = None
+    fields: list[FieldCorrectionInput] = Field(default_factory=list, max_length=100)
+    line_items: list[LineItemCorrectionInput] = Field(
+        default_factory=list, max_length=500
+    )
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class DocumentPatch(BaseModel):
+    category_override: Literal[
+        "invoice", "bill", "receipt", "general_document"
+    ] | None = None
+    reason: str | None = Field(default=None, max_length=500)
+
+
+def _query_filters(
+    *,
+    q: str | None,
+    category: str | None,
+    financial: bool | None,
+    validation_status: str | None,
+    review_required: bool | None,
+    source_type: str | None,
+    date_from: date | None,
+    date_to: date | None,
+) -> dict[str, object]:
+    if category is not None and category not in LABELS:
+        raise HTTPException(status_code=422, detail=f"unsupported category {category!r}")
+    if validation_status is not None and validation_status not in VALIDATION_STATUSES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unsupported validation status {validation_status!r}",
+        )
+    if source_type is not None and source_type not in {"image", "pdf"}:
+        raise HTTPException(
+            status_code=422, detail=f"unsupported source type {source_type!r}"
+        )
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(
+            status_code=422, detail="date_from must not be after date_to"
+        )
+    return {
+        "q": q,
+        "category": category,
+        "financial": financial,
+        "validation_status": validation_status,
+        "review_required": review_required,
+        "source_type": source_type,
+        "date_from": date_from.isoformat() if date_from else None,
+        "date_to": date_to.isoformat() if date_to else None,
+    }
+
+
+def _get_or_404(db: Session, document_id: str):
+    document = repository.get_document(db, document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail="document not found")
+    return document
+
+
+@router.post(
+    "/documents",
+    status_code=201,
+    summary="Process and permanently store one document",
+)
+async def upload_document(
+    file: UploadFile = File(...),
+    engine: str = Form("rapidocr"),
+    preprocess: bool = Form(True),
+    language: str = Form("en"),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    from app.services import ocr as ocr_service
+
+    available = ocr_service.available_engines()
+    if engine not in available:
+        raise HTTPException(
+            status_code=400,
+            detail=f"engine {engine!r} is not available; choose from {available}",
+        )
+
+    data = await file.read()
+    try:
+        result = await run_in_threadpool(
+            _process_document,
+            data,
+            file.filename or "upload",
+            engine_name=engine,
+            apply_preprocessing=preprocess,
+            language=language,
+        )
+    except DocumentError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except OcrEngineError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except classifier.InvalidTextError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except classifier.ModelUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    settings = config_module.get_settings()
+    try:
+        document = await run_in_threadpool(
+            library.create_document,
+            db,
+            result,
+            data,
+            storage_dir=settings.storage_dir,
+            settings=settings,
+        )
+    except OSError as exc:
+        raise HTTPException(
+            status_code=500, detail="failed to store the uploaded document"
+        ) from exc
+    return await run_in_threadpool(library.document_detail, document)
+
+
+def _process_document(
+    data: bytes,
+    filename: str,
+    *,
+    engine_name: str,
+    apply_preprocessing: bool,
+    language: str,
+):
+    from app.services import processing as processing_service
+
+    return processing_service.process_document(
+        data,
+        filename,
+        engine_name=engine_name,
+        apply_preprocessing=apply_preprocessing,
+        language=language,
+    )
+
+
+@router.get("/documents", summary="Search, filter and paginate stored documents")
+def list_documents(
+    q: str | None = Query(default=None, max_length=500),
+    category: str | None = Query(default=None),
+    financial: bool | None = Query(default=None),
+    validation_status: str | None = Query(default=None),
+    review_required: bool | None = Query(default=None),
+    source_type: str | None = Query(default=None),
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    sort: str = Query(default="created_at"),
+    order: str = Query(default="desc"),
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    if sort not in _SORT_FIELDS:
+        raise HTTPException(status_code=422, detail=f"unsupported sort {sort!r}")
+    if order not in {"asc", "desc"}:
+        raise HTTPException(status_code=422, detail=f"unsupported order {order!r}")
+    filters = _query_filters(
+        q=q,
+        category=category,
+        financial=financial,
+        validation_status=validation_status,
+        review_required=review_required,
+        source_type=source_type,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    documents, total = repository.list_documents(
+        db, **filters, sort=sort, order=order, limit=limit, offset=offset
+    )
+    return {
+        "items": [library.document_summary(item) for item in documents],
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "page": offset // limit + 1,
+        "pages": math.ceil(total / limit) if total else 0,
+    }
+
+
+@router.get("/documents/export", summary="Export the filtered document library")
+def export_library(
+    format: str = Query(default="csv"),
+    q: str | None = Query(default=None, max_length=500),
+    category: str | None = Query(default=None),
+    financial: bool | None = Query(default=None),
+    validation_status: str | None = Query(default=None),
+    review_required: bool | None = Query(default=None),
+    source_type: str | None = Query(default=None),
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    sort: str = Query(default="created_at"),
+    order: str = Query(default="desc"),
+    db: Session = Depends(get_db),
+) -> Response:
+    if format not in EXPORT_FORMATS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unsupported export format {format!r}; choose from {list(EXPORT_FORMATS)}",
+        )
+    if sort not in _SORT_FIELDS:
+        raise HTTPException(status_code=422, detail=f"unsupported sort {sort!r}")
+    if order not in {"asc", "desc"}:
+        raise HTTPException(status_code=422, detail=f"unsupported order {order!r}")
+    filters = _query_filters(
+        q=q,
+        category=category,
+        financial=financial,
+        validation_status=validation_status,
+        review_required=review_required,
+        source_type=source_type,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    settings = config_module.get_settings()
+    documents, total = repository.list_documents(
+        db,
+        **filters,
+        sort=sort,
+        order=order,
+        limit=settings.max_export_documents + 1,
+        offset=0,
+    )
+    if total > settings.max_export_documents:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                "export would exceed the configured document limit "
+                f"({settings.max_export_documents}); narrow the filters"
+            ),
+        )
+    records = [library.export_record(item) for item in documents]
+    payload, media_type, extension = export_records(records, format)
+    filename = export_filename(extension)
+    return Response(
+        content=payload,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/documents/{document_id}", summary="Retrieve one stored document")
+def get_document(document_id: str, db: Session = Depends(get_db)) -> dict[str, object]:
+    return library.document_detail(_get_or_404(db, document_id))
+
+
+@router.patch(
+    "/documents/{document_id}", summary="Override the document category"
+)
+def patch_document(
+    document_id: str,
+    payload: DocumentPatch,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    document = _get_or_404(db, document_id)
+    try:
+        document, _ = library.apply_correction_request(
+            db,
+            document,
+            category=payload.category_override,
+            category_provided="category_override" in payload.model_fields_set,
+            fields=[],
+            line_items=[],
+            reason=payload.reason,
+        )
+    except library.LibraryError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return library.document_detail(document)
+
+
+@router.post(
+    "/documents/{document_id}/corrections",
+    summary="Apply manual field, line-item and category corrections",
+)
+def correct_document(
+    document_id: str,
+    payload: CorrectionRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    document = _get_or_404(db, document_id)
+    line_items: list[dict[str, object]] = []
+    for item in payload.line_items:
+        provided = item.model_dump(exclude_unset=True)
+        index = provided.pop("index")
+        if not provided:
+            raise HTTPException(
+                status_code=422,
+                detail=f"line item {index} has no correction values",
+            )
+        line_items.append({"index": index, **provided})
+    try:
+        document, _ = library.apply_correction_request(
+            db,
+            document,
+            category=payload.category,
+            category_provided="category" in payload.model_fields_set,
+            fields=[item.model_dump() for item in payload.fields],
+            line_items=line_items,
+            reason=payload.reason,
+        )
+    except library.LibraryError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return library.document_detail(document)
+
+
+@router.get(
+    "/documents/{document_id}/corrections",
+    summary="List the append-only correction history",
+)
+def list_corrections(
+    document_id: str, db: Session = Depends(get_db)
+) -> dict[str, object]:
+    _get_or_404(db, document_id)
+    corrections = repository.list_corrections(db, document_id)
+    return {
+        "document_id": document_id,
+        "items": [item.to_dict() for item in corrections],
+        "total": len(corrections),
+    }
+
+
+@router.get("/documents/{document_id}/file", summary="Retrieve the stored original")
+def get_document_file(
+    document_id: str, db: Session = Depends(get_db)
+) -> FileResponse:
+    document = _get_or_404(db, document_id)
+    settings = config_module.get_settings()
+    try:
+        path = library.stored_path(settings.storage_dir, document.stored_name)
+    except library.LibraryError as exc:
+        raise HTTPException(status_code=404, detail="stored file not found") from exc
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="stored file not found")
+    return FileResponse(
+        path,
+        media_type=library.media_type_for(document),
+        filename=Path(document.filename).name,
+        content_disposition_type="inline",
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.get(
+    "/documents/{document_id}/export",
+    summary="Export one stored document as CSV, JSON, XLSX or TXT",
+)
+def export_document(
+    document_id: str,
+    format: str = Query(default="json"),
+    db: Session = Depends(get_db),
+) -> Response:
+    if format not in EXPORT_FORMATS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unsupported export format {format!r}; choose from {list(EXPORT_FORMATS)}",
+        )
+    document = _get_or_404(db, document_id)
+    record = library.export_record(document, include_ocr=True)
+    payload, media_type, extension = export_records([record], format)
+    filename = export_filename(extension, document.id)
+    return Response(
+        content=payload,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.delete(
+    "/documents/{document_id}",
+    status_code=204,
+    summary="Delete one stored document and its original file",
+)
+def delete_document(
+    document_id: str, db: Session = Depends(get_db)
+) -> Response:
+    document = _get_or_404(db, document_id)
+    settings = config_module.get_settings()
+    library.delete_document(db, document, storage_dir=settings.storage_dir)
+    return Response(status_code=204)
+
+
+__all__ = ["router"]

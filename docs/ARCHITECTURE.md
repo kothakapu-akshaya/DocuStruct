@@ -31,8 +31,8 @@ because the application is local and single-user.
 | Entry point | `backend/app/main.py` | Application factory, middleware, router mounting |
 | Configuration | `backend/app/core/config.py` | Environment-driven settings (`DOCUSTRUCT_` prefix) |
 | API | `backend/app/api/` | HTTP routes, request/response schemas |
-| Services | `backend/app/services/` | Document loading, quality assessment, preprocessing, OCR abstraction, later classification/extraction/export |
-| Persistence (later phases) | `backend/app/db/` | SQLite models and repositories |
+| Services | `backend/app/services/` | Document loading, quality assessment, preprocessing, OCR, classification, extraction, corrections, persistence, export |
+| Persistence | `backend/app/db/` | SQLite engine/session, document/correction models, repository queries |
 | Tests | `backend/tests/` | API and service tests |
 
 Rules:
@@ -68,6 +68,16 @@ frontend uses relative URLs and avoids CORS in normal use.
 | POST | `/api/classification/classify` | Classify normalised OCR text |
 | GET | `/api/processing/schema` | Describe extraction, validation and review contract |
 | POST | `/api/processing/process` | OCR, classify and structurally extract one document |
+| POST | `/api/documents` | Process and permanently store one document |
+| GET | `/api/documents` | Search, filter and paginate stored documents |
+| GET | `/api/documents/export` | Export the filtered document library |
+| GET | `/api/documents/{id}` | Retrieve one stored document |
+| PATCH | `/api/documents/{id}` | Override the document category |
+| POST | `/api/documents/{id}/corrections` | Apply manual corrections and revalidate |
+| GET | `/api/documents/{id}/corrections` | List append-only correction history |
+| GET | `/api/documents/{id}/file` | Retrieve the stored original file |
+| GET | `/api/documents/{id}/export` | Export one stored document |
+| DELETE | `/api/documents/{id}` | Delete one stored document and its file |
 | GET | `/api/docs` | Interactive OpenAPI documentation |
 | GET | `/api/openapi.json` | OpenAPI schema |
 
@@ -173,3 +183,13 @@ verified artifact serialization and a classification API.
 
 Deliberately not implemented in Phase 4: financial-field extraction, line
 items, persistence, exports and frontend redesign. Phase 5 onward.
+
+## Phase 6 scope boundaries
+
+Implemented: SQLite document/correction persistence, stored original uploads,
+document CRUD/search/filter/pagination, manual corrections with append-only
+history, category overrides, financial revalidation after correction, and
+CSV/JSON/XLSX/TXT export with spreadsheet-safe values.
+
+Deliberately not implemented in Phase 6: frontend dashboard changes, batch
+uploads, authentication, cloud sync and model retraining. Phase 7 onward.

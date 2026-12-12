@@ -1,16 +1,27 @@
 """DocuStruct FastAPI application factory."""
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.router import api_router
-from app.core.config import get_settings
+from app.core import config as config_module
+from app.db.session import init_db
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Initialise local persistence before serving requests."""
+
+    init_db(config_module.get_settings().database_url)
+    yield
 
 
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application."""
 
-    settings = get_settings()
+    settings = config_module.get_settings()
 
     app = FastAPI(
         title=settings.app_name,
@@ -18,6 +29,7 @@ def create_app() -> FastAPI:
         docs_url=f"{settings.api_prefix}/docs",
         redoc_url=None,
         openapi_url=f"{settings.api_prefix}/openapi.json",
+        lifespan=lifespan,
     )
 
     app.add_middleware(
