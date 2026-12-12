@@ -1,0 +1,10 @@
+# DocuStruct backend runtime dependencies.
+# Exact pins keep local, CI and future phases reproducible.
+fastapi==0.168.0
+uvicorn==0.56.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+python-multipart==0.0.34
+sqlalchemy==2.1.10
+openpyxl==3.1.5
+python-dotenv==1.2.4

@@ -1,0 +1,92 @@
+# Architecture
+
+DocuStruct is a single-user, offline, CPU-only application. This document
+describes the Phase 2 foundation; later phases add OCR, classification,
+extraction and persistence services behind the interfaces sketched here.
+
+## High-level shape
+
+```
+┌──────────────────────────────┐
+│  React SPA (frontend/)       │
+│  dashboard, verification UI  │
+└──────────────┬───────────────┘
+               │ HTTP /api (JSON, multipart)
+┌──────────────▼───────────────┐
+│  FastAPI app (backend/)      │
+│  api → services → storage    │
+└──────────────┬───────────────┘
+               │
+   SQLite, local files, OCR engines, model artifacts
+```
+
+The frontend and backend are separate processes in development and can be
+served from one origin in production. The API binds to `127.0.0.1` by default
+because the application is local and single-user.
+
+## Backend layers
+
+| Layer | Location | Responsibility |
+| --- | --- | --- |
+| Entry point | `backend/app/main.py` | Application factory, middleware, router mounting |
+| Configuration | `backend/app/core/config.py` | Environment-driven settings (`DOCUSTRUCT_` prefix) |
+| API | `backend/app/api/` | HTTP routes, request/response schemas |
+| Services (later phases) | `backend/app/services/` | OCR, preprocessing, classification, extraction, validation, export |
+| Persistence (later phases) | `backend/app/db/` | SQLite models and repositories |
+| Tests | `backend/tests/` | API and service tests |
+
+Rules:
+
+- Routes validate input and delegate; business logic does not live in route
+  handlers.
+- Services depend on interfaces, not concrete engines, so OCR engines stay
+  interchangeable and comparable.
+- Settings come from `Settings`; no hard-coded paths or credentials.
+- No module imports another module's internals directly; cross-cutting
+  behaviour goes through the API or a service interface.
+
+## Frontend layers
+
+| Layer | Location | Responsibility |
+| --- | --- | --- |
+| Entry | `frontend/src/main.tsx` | React root |
+| Screens | `frontend/src/App.tsx` | Dashboard shell and state |
+| API client | `frontend/src/lib/api.ts` | Typed calls to the backend |
+| Tests | `frontend/src/*.test.tsx` | Component and integration tests |
+
+Vite proxies `/api` to `http://127.0.0.1:8000` during development, so the
+frontend uses relative URLs and avoids CORS in normal use.
+
+## Current API surface
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/health` | Liveness probe: status, service name, version |
+| GET | `/api/docs` | Interactive OpenAPI documentation |
+| GET | `/api/openapi.json` | OpenAPI schema |
+
+Future phases add upload, processing, document CRUD, corrections and export
+routes under the same `/api` prefix.
+
+## Dependency management
+
+- Backend: exact pins in `backend/requirements.txt`; development tools in
+  `backend/requirements-dev.txt`; installed into a project-local virtual
+  environment (never the system interpreter).
+- Frontend: exact pins in `frontend/package.json`, resolved by
+  `frontend/package-lock.json` and installed with `npm ci`.
+- Runtime versions: Python 3.13; Node `>=22.12` (24 LTS recommended, 26.x
+  supported by the toolchain).
+
+## Testing and CI
+
+- `pytest` covers API behaviour against an in-process `TestClient`.
+- `vitest` + Testing Library cover the UI and the API client contract.
+- GitHub Actions runs backend tests, frontend build and tests, and a privacy
+  check that private instruction files are never tracked.
+
+## Non-goals in Phase 2
+
+Upload handling, OCR, preprocessing, classification, extraction, database
+models, exports, authentication and deployment automation are out of scope
+and arrive in later phases.
