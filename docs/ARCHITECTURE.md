@@ -31,7 +31,7 @@ because the application is local and single-user.
 | Entry point | `backend/app/main.py` | Application factory, middleware, router mounting |
 | Configuration | `backend/app/core/config.py` | Environment-driven settings (`DOCUSTRUCT_` prefix) |
 | API | `backend/app/api/` | HTTP routes, request/response schemas |
-| Services (later phases) | `backend/app/services/` | OCR, preprocessing, classification, extraction, validation, export |
+| Services | `backend/app/services/` | Document loading, quality assessment, preprocessing, OCR abstraction, later classification/extraction/export |
 | Persistence (later phases) | `backend/app/db/` | SQLite models and repositories |
 | Tests | `backend/tests/` | API and service tests |
 
@@ -62,11 +62,32 @@ frontend uses relative URLs and avoids CORS in normal use.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/health` | Liveness probe: status, service name, version |
+| GET | `/api/ocr/engines` | List OCR engines available on this host |
+| POST | `/api/ocr` | Decode, assess, preprocess and OCR an image or PDF |
 | GET | `/api/docs` | Interactive OpenAPI documentation |
 | GET | `/api/openapi.json` | OpenAPI schema |
 
-Future phases add upload, processing, document CRUD, corrections and export
-routes under the same `/api` prefix.
+`POST /api/ocr` accepts a multipart upload (`file`) plus optional `engine`,
+`preprocess` and `language` form fields. It returns per-page quality metrics,
+applied preprocessing steps, and lines/tokens with bounding boxes and
+confidences.
+
+## OCR pipeline
+
+```
+upload bytes
+  → load_document        (bounded decode: size, pixels, PDF page/DPI limits)
+  → assess_quality       (brightness, Otsu contrast, Laplacian sharpness)
+  → preprocess           (conditional resize, CLAHE, unsharp mask, deskew)
+  → OcrEngine.recognize  (RapidOCR default, Tesseract fallback)
+  → OcrResult            (lines, tokens, bboxes, confidence, normalised text)
+```
+
+Engines implement a small protocol (`is_available`, `recognize`) and are
+registered by name, so adding an engine does not change the API or routes.
+
+Future phases add document CRUD, classification, extraction and export routes
+under the same `/api` prefix.
 
 ## Dependency management
 
@@ -90,3 +111,11 @@ routes under the same `/api` prefix.
 Upload handling, OCR, preprocessing, classification, extraction, database
 models, exports, authentication and deployment automation are out of scope
 and arrive in later phases.
+
+## Phase 3 scope boundaries
+
+Implemented: bounded image/PDF loading, quality assessment, adaptive
+preprocessing, OCR abstraction and two real engines.
+
+Deliberately not implemented: classification, financial-field extraction,
+database persistence, export and dataset acquisition. Phase 4 onward.
