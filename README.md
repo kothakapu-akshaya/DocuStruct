@@ -11,11 +11,17 @@ on CPU after initial setup.
 
 ## Status
 
-Phase 3 adds bounded image/PDF loading, image-quality assessment, adaptive
+Phase 4 adds custom-trained document classification: a reproducible synthetic
+dataset with OCR-derived text and template-family isolation, TF-IDF
+(word + character n-gram) features, genuinely trained Naive Bayes, Logistic
+Regression and calibrated Linear SVM candidates, held-out evaluation, and a
+verified model artifact loaded by `POST /api/classification/classify`.
+
+Phase 3 provides bounded image/PDF loading, image-quality assessment, adaptive
 preprocessing, and an OCR abstraction with real CPU engines (RapidOCR and
 Tesseract), returning normalised text, bounding boxes and confidences through
-`POST /api/ocr`. Classification, financial extraction, persistence and export
-remain in later phases.
+`POST /api/ocr`. Financial extraction, persistence and export remain in later
+phases.
 
 The foundation from Phase 2 — repository structure, dependency management, a
 FastAPI backend with a health endpoint, a React + TypeScript frontend shell,
@@ -69,6 +75,46 @@ curl -F "file=@page.png" -F "engine=rapidocr" http://127.0.0.1:8000/api/ocr
 Available engines are listed at `GET /api/ocr/engines`. Each page returns the
 normalised text, lines/tokens with bounding boxes, per-token confidence and the
 quality metrics that drove preprocessing.
+
+## Document classification
+
+The classifier categorises OCR text as `invoice`, `bill`, `receipt` or
+`general_document`. It is trained on project-generated synthetic documents;
+the reported metrics are synthetic-only and are not real-world accuracy.
+
+Train and install the model locally (generated data and artifacts stay in
+ignored directories):
+
+```bash
+cd backend
+# optional: --ocr-per-family 1 adds genuinely OCR-derived records
+../.venv/bin/python scripts/generate_dataset.py --out ../datasets/classification --per-family 40
+../.venv/bin/python scripts/train_classifier.py
+../.venv/bin/python scripts/evaluate_classifier.py
+```
+
+`scripts/train_classifier.py` selects a model using validation macro-F1 only,
+evaluates the held-out test split once, verifies the artifact hash, and writes
+`model-cache/classification/manifest.json`.
+
+Classify text:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/classification/classify \
+  -H 'Content-Type: application/json' \
+  -d '{"text": "INVOICE No: INV-1001 ... Total Due: 120.00 ..."}'
+```
+
+The response contains the predicted category, model version, calibrated
+confidence, top alternatives, uncertainty reasons, `review_required` and a
+downstream `route` (`financial_extraction` or `generic_extraction`). If no
+verified model is installed the endpoint returns `503`; empty or unreadable
+text returns `422`. Model metadata is available at
+`GET /api/classification/model`.
+
+Serialized models use joblib/pickle and are only loaded from the application's
+configured model directory after a manifest SHA-256 check. Never point the
+service at an untrusted artifact.
 
 ## Frontend setup
 
