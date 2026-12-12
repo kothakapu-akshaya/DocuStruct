@@ -11,6 +11,13 @@ on CPU after initial setup.
 
 ## Status
 
+Phase 6 adds local SQLite persistence and the document library API:
+processing results are stored permanently, original OCR evidence and original
+extracted values are preserved, manual field/line-item/category corrections
+are recorded in an append-only history, financial values are revalidated after
+correction, and stored documents can be searched, filtered, paginated,
+retrieved, deleted and exported as CSV, JSON, XLSX or TXT.
+
 Phase 5 adds layout-aware structured extraction and financial validation:
 geometry-based line reconstruction, label/value association, line-item table
 reconstruction, `Decimal` arithmetic checks, per-field evidence and confidence,
@@ -27,7 +34,7 @@ verified model artifact loaded by `POST /api/classification/classify`.
 Phase 3 provides bounded image/PDF loading, image-quality assessment, adaptive
 preprocessing, and an OCR abstraction with real CPU engines (RapidOCR and
 Tesseract), returning normalised text, bounding boxes and confidences through
-`POST /api/ocr`. Persistence and export remain in later phases.
+`POST /api/ocr`.
 
 The foundation from Phase 2 — repository structure, dependency management, a
 FastAPI backend with a health endpoint, a React + TypeScript frontend shell,
@@ -142,6 +149,29 @@ items, validation checks with tolerances, per-field evidence/confidence and a
 manual-review summary. Missing values stay `null`; arithmetic mismatches are
 flagged and never silently corrected. `GET /api/processing/schema` describes
 the contract, and non-financial documents use the generic extraction fallback.
+
+## Document library and export
+
+`POST /api/documents` runs the same pipeline and stores the upload, original
+OCR, original extraction and effective (corrected) extraction in local SQLite.
+Original evidence is preserved; corrections are append-only.
+
+```bash
+# store a processed document
+curl -F "file=@invoice.png" http://127.0.0.1:8000/api/documents
+
+# list/search/filter
+curl "http://127.0.0.1:8000/api/documents?q=INV-2026&category=invoice&limit=20&offset=0"
+
+# correct a field (financial values are revalidated)
+curl -X POST http://127.0.0.1:8000/api/documents/<id>/corrections \
+  -H 'Content-Type: application/json' \
+  -d '{"fields":[{"field":"total","value":"40.70"}],"reason":"manual review"}'
+
+# export
+curl -L "http://127.0.0.1:8000/api/documents/<id>/export?format=csv" -o document.csv
+curl -L "http://127.0.0.1:8000/api/documents/export?format=xlsx" -o documents.xlsx
+```
 
 Run the ground-truth extraction evaluation:
 
