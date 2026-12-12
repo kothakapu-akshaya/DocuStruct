@@ -1,195 +1,191 @@
 # Architecture
 
-DocuStruct is a single-user, offline, CPU-only application. This document
-describes the Phase 2 foundation; later phases add OCR, classification,
-extraction and persistence services behind the interfaces sketched here.
+DocuStruct is a single-user, offline, CPU-only document processing application. It runs locally (default `127.0.0.1`) and processes one document at a time.
 
-## High-level shape
+## System context
 
-```
-┌──────────────────────────────┐
-│  React SPA (frontend/)       │
-│  dashboard, verification UI  │
-└──────────────┬───────────────┘
-               │ HTTP /api (JSON, multipart)
-┌──────────────▼───────────────┐
-│  FastAPI app (backend/)      │
-│  api → services → storage    │
-└──────────────┬───────────────┘
-               │
-   SQLite, local files, OCR engines, model artifacts
+```mermaid
+flowchart TB
+  User[Local user / browser] --> FE[Frontend SPA\nReact + TypeScript + Vite]
+  FE -->|HTTP /api| BE[FastAPI backend]
+  BE --> OCR[OCR engines\nRapidOCR default, Tesseract fallback]
+  BE --> ML[Classifier artifact\nTF-IDF + scikit-learn]
+  BE --> DB[(SQLite\ndocustruct.db)]
+  BE --> FS[(Local file storage\nuploads/)]
+  BE --> MC[(Model cache\nmodel-cache/)]
 ```
 
-The frontend and backend are separate processes in development and can be
-served from one origin in production. The API binds to `127.0.0.1` by default
-because the application is local and single-user.
+## Component architecture
+
+```mermaid
+flowchart LR
+  subgraph Frontend
+    UI[App.tsx dashboard]
+    APIClient[lib/api.ts]
+    Types[types.ts]
+    UI --> APIClient
+  end
+
+  subgraph Backend
+    R[API routes] --> S[Services]
+    S --> O[OCR + preprocessing]
+    S --> C[Classification]
+    S --> X[Extraction + validation]
+    S --> L[Library/corrections/export]
+    L --> Repo[DB repository]
+    Repo --> DB[(SQLite)]
+    L --> Store[(Stored files)]
+  end
+
+  APIClient -->|JSON/multipart| R
+```
 
 ## Backend layers
 
 | Layer | Location | Responsibility |
-| --- | --- | --- |
-| Entry point | `backend/app/main.py` | Application factory, middleware, router mounting |
-| Configuration | `backend/app/core/config.py` | Environment-driven settings (`DOCUSTRUCT_` prefix) |
-| API | `backend/app/api/` | HTTP routes, request/response schemas |
-| Services | `backend/app/services/` | Document loading, quality assessment, preprocessing, OCR, classification, extraction, corrections, persistence, export |
-| Persistence | `backend/app/db/` | SQLite engine/session, document/correction models, repository queries |
-| Tests | `backend/tests/` | API and service tests |
+|---|---|---|
+| Entry point | `backend/app/main.py` | FastAPI app, CORS, router mounting, lifespan DB init |
+| Configuration | `backend/app/core/config.py` | `DOCUSTRUCT_` env settings (paths, limits, thresholds) |
+| API | `backend/app/api/` | HTTP validation/orchestration only |
+| OCR/preprocess | `backend/app/services/ocr*`, `preprocess.py`, `quality.py` | Decode, quality assessment, adaptive preprocessing, OCR engines |
+| Classification | `backend/app/services/classification/` | Text normalization, feature pipeline, model load/predict, review routing |
+| Extraction | `backend/app/services/extraction/` | Layout reconstruction, field/line-item extraction, Decimal validation |
+| Processing | `backend/app/services/processing.py` | End-to-end OCR→classify→extract orchestration |
+| Persistence/library | `backend/app/services/documents.py`, `library.py`, `corrections.py`, `export.py`, `db/` | SQLite storage, search, corrections, exports |
+| Tests | `backend/tests/` | Pytest API/service tests |
 
-Rules:
+Design rules:
+- Routes validate input and delegate; no business logic in handlers.
+- OCR engines implement a small interface and are selected by name.
+- Original OCR/extraction payloads are preserved; corrections are append-only.
+- Model loading is restricted to configured local directory + manifest/hash checks.
 
-- Routes validate input and delegate; business logic does not live in route
-  handlers.
-- Services depend on interfaces, not concrete engines, so OCR engines stay
-  interchangeable and comparable.
-- Settings come from `Settings`; no hard-coded paths or credentials.
-- No module imports another module's internals directly; cross-cutting
-  behaviour goes through the API or a service interface.
-
-## Frontend layers
+## Frontend structure
 
 | Layer | Location | Responsibility |
-| --- | --- | --- |
-| Entry | `frontend/src/main.tsx` | React root |
-| Screens | `frontend/src/App.tsx` | Dashboard shell and state |
-| API client | `frontend/src/lib/api.ts` | Typed calls to the backend |
-| Tests | `frontend/src/*.test.tsx` | Component and integration tests |
+|---|---|---|
+| Entry | `frontend/src/main.tsx` | React bootstrap |
+| UI | `frontend/src/App.tsx` | Upload, library/review queue, detail view, editing, exports, theme |
+| API client | `frontend/src/lib/api.ts` | Typed REST calls |
+| Types | `frontend/src/types.ts` | API/UI types |
+| Styles | `frontend/src/index.css` | Responsive light/dark styling |
+| Tests | `frontend/src/*.test.tsx` | Vitest + Testing Library |
 
-Vite proxies `/api` to `http://127.0.0.1:8000` during development, so the
-frontend uses relative URLs and avoids CORS in normal use.
+Vite dev server proxies `/api` to `http://127.0.0.1:8000`.
 
-## Current API surface
+## Processing flow
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| GET | `/api/health` | Liveness probe: status, service name, version |
-| GET | `/api/ocr/engines` | List OCR engines available on this host |
-| POST | `/api/ocr` | Decode, assess, preprocess and OCR an image or PDF |
-| GET | `/api/classification/model` | Describe the installed classifier |
-| POST | `/api/classification/classify` | Classify normalised OCR text |
-| GET | `/api/processing/schema` | Describe extraction, validation and review contract |
-| POST | `/api/processing/process` | OCR, classify and structurally extract one document |
-| POST | `/api/documents` | Process and permanently store one document |
-| GET | `/api/documents` | Search, filter and paginate stored documents |
-| GET | `/api/documents/export` | Export the filtered document library |
-| GET | `/api/documents/{id}` | Retrieve one stored document |
-| PATCH | `/api/documents/{id}` | Override the document category |
-| POST | `/api/documents/{id}/corrections` | Apply manual corrections and revalidate |
-| GET | `/api/documents/{id}/corrections` | List append-only correction history |
-| GET | `/api/documents/{id}/file` | Retrieve the stored original file |
-| GET | `/api/documents/{id}/export` | Export one stored document |
-| DELETE | `/api/documents/{id}` | Delete one stored document and its file |
-| GET | `/api/docs` | Interactive OpenAPI documentation |
-| GET | `/api/openapi.json` | OpenAPI schema |
+```mermaid
+sequenceDiagram
+  participant UI as Frontend
+  participant API as FastAPI
+  participant OCR as OCR/Preprocess
+  participant CLF as Classifier
+  participant EXT as Extraction
+  participant DB as SQLite/Storage
 
-`POST /api/ocr` accepts a multipart upload (`file`) plus optional `engine`,
-`preprocess` and `language` form fields. It returns per-page quality metrics,
-applied preprocessing steps, and lines/tokens with bounding boxes and
-confidences.
+  UI->>API: POST /api/documents (multipart file)
+  API->>OCR: load + quality + preprocess + recognize
+  OCR-->>API: OcrResult (text, lines, bboxes, confidence)
+  API->>CLF: classify(normalized text)
+  CLF-->>API: category, confidence, review_required, route
+  API->>EXT: extract(fields/items/validation)
+  EXT-->>API: ExtractionResult
+  API->>DB: store file + original OCR/classification/extraction + current extraction
+  API-->>UI: stored document detail
+```
 
 ## OCR pipeline
 
-```
+```text
 upload bytes
-  → load_document        (bounded decode: size, pixels, PDF page/DPI limits)
-  → assess_quality       (brightness, Otsu contrast, Laplacian sharpness)
-  → preprocess           (conditional resize, CLAHE, unsharp mask, deskew)
-  → OcrEngine.recognize  (RapidOCR default, Tesseract fallback)
-  → OcrResult            (lines, tokens, bboxes, confidence, normalised text)
+  -> load_document (size/page/pixel limits; PDF render via pypdfium2)
+  -> assess_quality (brightness, Otsu contrast, Laplacian sharpness)
+  -> preprocess (conditional resize, CLAHE, unsharp mask, deskew)
+  -> OcrEngine.recognize (RapidOCR default, Tesseract fallback)
+  -> OcrResult (lines/tokens/bboxes/confidence/normalized text)
 ```
-
-Engines implement a small protocol (`is_available`, `recognize`) and are
-registered by name, so adding an engine does not change the API or routes.
 
 ## Classification pipeline
 
+```text
+OCR normalized text
+  -> normalize_for_classification
+  -> TF-IDF (word 1-2 + char_wb 3-5)
+  -> sklearn model (selected by validation macro-F1)
+  -> calibrated confidence/margin (when supported)
+  -> review_required + route (financial_extraction | generic_extraction)
 ```
-OCR normalised text
-  → normalise_for_classification   (NFKC, case fold, whitespace collapse)
-  → TF-IDF word (1–2) + char_wb (3–5) feature union
-  → selected classifier            (MultinomialNB / LogisticRegression /
-                                    calibrated LinearSVC)
-  → probability, margin, review_required, route
-```
-
-The classifier is a project-trained scikit-learn pipeline persisted with
-joblib. Loading requires a matching SHA-256 manifest and a valid schema;
-artifacts are only read from the configured model directory. Training data,
-splits and metrics are produced by public scripts under `backend/scripts/`;
-generated datasets, experiment results and model binaries remain in ignored
-local storage.
-
-Uncertain predictions (`confidence < review_threshold` or a narrow top-1 vs
-top-2 margin) are marked `review_required` and routed to generic extraction.
-Uncalibrated decision scores are never exposed as probabilities.
 
 ## Extraction pipeline
 
+```text
+OcrResult pages + category/route
+  -> reconstruct_layout (rows/words/boxes)
+  -> label-value association (synonyms, same-line/below-line)
+  -> line-item table reconstruction (header/columns/continuations)
+  -> Decimal validation (line math, subtotal sum, totals reconciliation)
+  -> confidence + review flags
+  -> ExtractionResult (fields, items, evidence, validation, review)
 ```
-OcrResult pages + classifier route
-  → reconstruct_layout       (row merge, proportional word boxes)
-  → label/value association  (explicit synonyms, same-line then below)
-  → line-item reconstruction (header columns, continuation rows, math check)
-  → Decimal validation       (line math, subtotal sum, totals reconciliation)
-  → confidence + review flags
-  → ExtractionResult         (fields, items, evidence, validation, review)
+
+Financial extraction is used for invoice/bill/receipt routes; generic extraction is used otherwise.
+
+## Persistence model
+
+```mermaid
+erDiagram
+  DOCUMENTS ||--o{ CORRECTIONS : has
+  DOCUMENTS {
+    string id PK
+    string filename
+    string stored_name
+    string source_type
+    int page_count
+    int file_size
+    string sha256
+    string category
+    string category_override
+    string route
+    bool financial
+    bool review_required
+    string validation_status
+    text original_ocr_json
+    text classification_json
+    text original_extraction_json
+    text current_extraction_json
+    text processing_json
+    text search_text
+    string created_at
+    string updated_at
+  }
+  CORRECTIONS {
+    int id PK
+    string document_id FK
+    string target_type
+    string target_name
+    int item_index
+    text old_value
+    text new_value
+    string reason
+    string created_at
+  }
 ```
 
-Financial extraction is applied only for `invoice`, `bill` and `receipt` when
-the classifier route is `financial_extraction`; everything else uses the
-generic fallback. `ProcessingResult` keeps the full original OCR output next to
-the structured record. Extraction is deterministic and rule/geometry-based;
-the trained classifier remains the only ML component in this path.
+## Security/privacy boundaries
 
-Future phases add document CRUD, persistence, correction collection and export
-routes under the same `/api` prefix.
+- Binds to localhost by default; no authentication (single-user local MVP).
+- CORS restricted to configured local origins.
+- Upload limits enforced (size/pages/pixels/PDF DPI caps).
+- No cloud APIs; document processing is local.
+- Model artifacts loaded only from configured local directory; manifest/hash validated.
+- Local DB/uploads are stored under ignored `storage/`.
 
-## Dependency management
+## Known architectural limitations
 
-- Backend: exact pins in `backend/requirements.txt`; development tools in
-  `backend/requirements-dev.txt`; installed into a project-local virtual
-  environment (never the system interpreter).
-- Frontend: exact pins in `frontend/package.json`, resolved by
-  `frontend/package-lock.json` and installed with `npm ci`.
-- Runtime versions: Python 3.13; Node `>=22.12` (24 LTS recommended, 26.x
-  supported by the toolchain).
-
-## Testing and CI
-
-- `pytest` covers API behaviour against an in-process `TestClient`.
-- `vitest` + Testing Library cover the UI and the API client contract.
-- GitHub Actions runs backend tests, frontend build and tests, and a privacy
-  check that private instruction files are never tracked.
-
-## Non-goals in Phase 2
-
-Upload handling, OCR, preprocessing, classification, extraction, database
-models, exports, authentication and deployment automation are out of scope
-and arrive in later phases.
-
-## Phase 3 scope boundaries
-
-Implemented: bounded image/PDF loading, quality assessment, adaptive
-preprocessing, OCR abstraction and two real engines.
-
-Deliberately not implemented in Phase 3: classification, financial-field
-extraction, database persistence, export and dataset acquisition.
-
-## Phase 4 scope boundaries
-
-Implemented: reproducible synthetic dataset generation, template-family
-splits, OCR-derived training samples, TF-IDF features, three trained model
-families plus baselines, validation-based selection, held-out evaluation,
-verified artifact serialization and a classification API.
-
-Deliberately not implemented in Phase 4: financial-field extraction, line
-items, persistence, exports and frontend redesign. Phase 5 onward.
-
-## Phase 6 scope boundaries
-
-Implemented: SQLite document/correction persistence, stored original uploads,
-document CRUD/search/filter/pagination, manual corrections with append-only
-history, category overrides, financial revalidation after correction, and
-CSV/JSON/XLSX/TXT export with spreadsheet-safe values.
-
-Deliberately not implemented in Phase 6: frontend dashboard changes, batch
-uploads, authentication, cloud sync and model retraining. Phase 7 onward.
+- SQLite LIKE search (no FTS5 ranking).
+- Synchronous processing endpoint (single request does CPU work).
+- No job queue/batch processing.
+- PDF evidence overlay in UI is metadata-only (no rendered PDF canvas overlay).
+- No encryption-at-rest for local DB/files.
+- Real-world OCR/classification/extraction quality not validated on real labeled datasets.

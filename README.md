@@ -1,223 +1,201 @@
 # DocuStruct
 
-An offline intelligent document processing system that turns printed
-documents into structured, editable and searchable digital records using
-machine learning and computer vision.
+Offline intelligent document digitization and structured information extraction for printed English documents.
 
-DocuStruct processes a single uploaded document at a time — images or scanned
-PDFs — and produces OCR text, a document category, structured financial
-fields, validation warnings, and exportable records. Everything runs locally
-on CPU after initial setup.
+DocuStruct is a local, CPU-only, single-user web application that turns uploaded images/scanned PDFs into editable, searchable, validated, and exportable records. It combines OCR, a custom-trained document classifier, layout-aware financial extraction, confidence/review flags, and a local SQLite document library.
 
-## Status
+## Scope (current MVP)
 
-Phase 6 adds local SQLite persistence and the document library API:
-processing results are stored permanently, original OCR evidence and original
-extracted values are preserved, manual field/line-item/category corrections
-are recorded in an append-only history, financial values are revalidated after
-correction, and stored documents can be searched, filtered, paginated,
-retrieved, deleted and exported as CSV, JSON, XLSX or TXT.
+- **Supported input:** single document upload (JPEG/PNG/common image formats, scanned PDF), bounded limits.
+- **Primary documents:** invoices, bills, receipts.
+- **Secondary:** general printed documents via generic extraction fallback.
+- **Offline/local:** runs on localhost after setup; no paid APIs/cloud inference.
+- **No auth / single user / no batch uploads** (by design).
 
-Phase 5 adds layout-aware structured extraction and financial validation:
-geometry-based line reconstruction, label/value association, line-item table
-reconstruction, `Decimal` arithmetic checks, per-field evidence and confidence,
-manual-review flags, a generic fallback, and an end-to-end
-`POST /api/processing/process` that chains the existing OCR and trained
-classifier. See [docs/EXTRACTION.md](docs/EXTRACTION.md).
+## Actual capabilities
 
-Phase 4 adds custom-trained document classification: a reproducible synthetic
-dataset with OCR-derived text and template-family isolation, TF-IDF
-(word + character n-gram) features, genuinely trained Naive Bayes, Logistic
-Regression and calibrated Linear SVM candidates, held-out evaluation, and a
-verified model artifact loaded by `POST /api/classification/classify`.
+- Upload and process a document (image or scanned PDF).
+- Image quality assessment + adaptive preprocessing (resize/CLAHE/unsharp/deskew as needed).
+- OCR with engine abstraction: **RapidOCR** (default/primary on this host) and **Tesseract** (baseline/fallback).
+- Custom-trained scikit-learn classifier (`invoice`, `bill`, `receipt`, `general_document`) with uncertainty/review routing.
+- Layout-aware financial extraction (fields + line items) with evidence bboxes, confidence, and Decimal validation.
+- Generic extraction fallback for non-financial/general documents.
+- Side-by-side verification UI (document preview + OCR text + editable fields/line items + evidence highlight).
+- Manual corrections with append-only history; original OCR/extraction preserved.
+- Local SQLite persistence, search/filter/pagination, review queue, delete.
+- Export: CSV, JSON, XLSX, TXT (per-document and filtered library export).
+- Light/dark theme.
+- Reproducible evaluation scripts (synthetic/authorized data; see limitations).
 
-Phase 3 provides bounded image/PDF loading, image-quality assessment, adaptive
-preprocessing, and an OCR abstraction with real CPU engines (RapidOCR and
-Tesseract), returning normalised text, bounding boxes and confidences through
-`POST /api/ocr`.
+## Architecture (high level)
 
-The foundation from Phase 2 — repository structure, dependency management, a
-FastAPI backend with a health endpoint, a React + TypeScript frontend shell,
-baseline tests and CI — is unchanged.
+```mermaid
+flowchart LR
+  U[Browser UI\nReact + Vite + TypeScript] -->|/api HTTP| A[FastAPI backend]
+  A --> P[Processing pipeline]
+  P --> Q[Quality + preprocessing\nOpenCV/Pillow]
+  P --> O[OCR engines\nRapidOCR / Tesseract]
+  P --> C[Classifier\nTF-IDF + sklearn model]
+  P --> E[Extraction + validation\nlayout-aware / generic]
+  A --> D[(SQLite\nlocal storage/docustruct.db)]
+  A --> F[(Local file storage\nstorage/uploads)]
+  A --> M[(Local model cache\nmodel-cache/)]
+```
+
+More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Repository layout
 
+```text
+backend/    FastAPI app, services, DB, scripts, tests
+frontend/   React + TypeScript + Vite SPA
+docs/       Public documentation
+.github/    CI workflows
 ```
-backend/     FastAPI application, configuration, API routes, tests
-frontend/    React + TypeScript + Vite single-page application
-docs/        Public architecture and setup notes
-.github/     CI workflows
+
+## Prerequisites
+
+- Python 3.13 (project tested on 3.13.5)
+- Node.js 22.12+ (24 LTS recommended; 26.x also works)
+- Tesseract OCR binary + English data (`tesseract-ocr`, `tesseract-ocr-eng`) for the Tesseract engine
+- Linux/local machine (CPU-only)
+
+Notes:
+- RapidOCR ONNX models are bundled in the Python package wheel used by this project.
+- The classifier model is loaded from local `model-cache/classification/` (not committed). If missing, classification/processing endpoints return a model-unavailable error.
+- No external network is required for document processing after dependencies/models are available locally.
+
+## Local setup
+
+### 1) Backend
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r backend/requirements-dev.txt
+mkdir -p storage
+cd backend
+DOCUSTRUCT_STORAGE_DIR=../storage \
+DOCUSTRUCT_DATABASE_URL=sqlite:///$(pwd)/../storage/docustruct.db \
+uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-## Requirements
+API: `http://127.0.0.1:8000`  
+Docs (Swagger): `http://127.0.0.1:8000/api/docs`  
+Health: `http://127.0.0.1:8000/api/health`
 
-- Python 3.13
-- Node.js 22.12+ (24 LTS or 26.x tested)
-- A local SQLite library (bundled with Python)
-- Tesseract 5 with the `eng` language data (optional fallback engine; the
-  default RapidOCR engine ships its ONNX models inside the wheel)
+### 2) Frontend
 
-OCR model files are downloaded or bundled locally and stored outside Git
-(`model-cache/`, ignored). No document data leaves the machine.
+```bash
+cd frontend
+npm ci
+npm run dev -- --host 127.0.0.1 --port 5173
+```
 
-## Backend setup
+UI: `http://127.0.0.1:5173` (Vite proxies `/api` to `http://127.0.0.1:8000`).
+
+## Offline model preparation
+
+1. Install Python dependencies into `.venv` (includes RapidOCR/onnxruntime).
+2. Train or place a verified classifier artifact in `model-cache/classification/`:
 
 ```bash
 cd backend
-python3 -m venv ../.venv
-source ../.venv/bin/activate
-pip install -r requirements-dev.txt
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-```
-
-The API is available at `http://127.0.0.1:8000`, interactive docs at
-`http://127.0.0.1:8000/api/docs`.
-
-Health check:
-
-```bash
-curl http://127.0.0.1:8000/api/health
-```
-
-OCR:
-
-```bash
-curl -F "file=@page.png" -F "engine=rapidocr" http://127.0.0.1:8000/api/ocr
-```
-
-Available engines are listed at `GET /api/ocr/engines`. Each page returns the
-normalised text, lines/tokens with bounding boxes, per-token confidence and the
-quality metrics that drove preprocessing.
-
-## Document classification
-
-The classifier categorises OCR text as `invoice`, `bill`, `receipt` or
-`general_document`. It is trained on project-generated synthetic documents;
-the reported metrics are synthetic-only and are not real-world accuracy.
-
-Train and install the model locally (generated data and artifacts stay in
-ignored directories):
-
-```bash
-cd backend
-# optional: --ocr-per-family 1 adds genuinely OCR-derived records
 ../.venv/bin/python scripts/generate_dataset.py --out ../datasets/classification --per-family 40
 ../.venv/bin/python scripts/train_classifier.py
 ../.venv/bin/python scripts/evaluate_classifier.py
 ```
 
-`scripts/train_classifier.py` selects a model using validation macro-F1 only,
-evaluates the held-out test split once, verifies the artifact hash, and writes
-`model-cache/classification/manifest.json`.
+Generated datasets, experiments, DB files, uploads, and model artifacts are local/ignored by Git.
 
-Classify text:
+## Usage (quick)
 
-```bash
-curl -X POST http://127.0.0.1:8000/api/classification/classify \
-  -H 'Content-Type: application/json' \
-  -d '{"text": "INVOICE No: INV-1001 ... Total Due: 120.00 ..."}'
-```
+- Open the UI, upload an image/PDF, and wait for processing.
+- Review extracted fields/line items side-by-side with OCR text and evidence boxes.
+- Edit fields/items, add a correction reason, and save (corrections are append-only; originals preserved).
+- Use Library/Review Queue filters and export CSV/JSON/XLSX/TXT.
 
-The response contains the predicted category, model version, calibrated
-confidence, top alternatives, uncertainty reasons, `review_required` and a
-downstream `route` (`financial_extraction` or `generic_extraction`). If no
-verified model is installed the endpoint returns `503`; empty or unreadable
-text returns `422`. Model metadata is available at
-`GET /api/classification/model`.
+Detailed user guide: [docs/USER_GUIDE.md](docs/USER_GUIDE.md).
 
-Serialized models use joblib/pickle and are only loaded from the application's
-configured model directory after a manifest SHA-256 check. Never point the
-service at an untrusted artifact.
+## API (summary)
 
-## Structured extraction and validation
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/health` | Health check |
+| GET | `/api/ocr/engines` | Available OCR engines |
+| POST | `/api/ocr` | OCR only (image/PDF) |
+| GET | `/api/classification/model` | Installed classifier metadata |
+| POST | `/api/classification/classify` | Classify text |
+| GET | `/api/processing/schema` | Extraction/validation schema |
+| POST | `/api/processing/process` | OCR + classify + extract (no persistence) |
+| POST | `/api/documents` | Process and store document |
+| GET | `/api/documents` | List/search/filter documents |
+| GET | `/api/documents/export` | Export filtered library |
+| GET | `/api/documents/{id}` | Document detail |
+| PATCH | `/api/documents/{id}` | Category override |
+| POST | `/api/documents/{id}/corrections` | Save corrections |
+| GET | `/api/documents/{id}/corrections` | Correction history |
+| GET | `/api/documents/{id}/file` | Original file |
+| GET | `/api/documents/{id}/export` | Export one document |
+| DELETE | `/api/documents/{id}` | Delete document |
 
-`POST /api/processing/process` runs the complete local pipeline:
+Full API docs: [docs/API.md](docs/API.md) and live Swagger at `/api/docs`.
 
-```
-image / scanned PDF → OCR → classification → layout-aware extraction
-                    → line items → Decimal validation → review flags
-```
+## Database
 
-```bash
-curl -F "file=@invoice.png" http://127.0.0.1:8000/api/processing/process
-```
+Local SQLite with `documents` and `corrections` tables. Originals are immutable; corrections are append-only. See [docs/DATABASE.md](docs/DATABASE.md).
 
-The response preserves the original OCR lines and boxes, and adds structured
-fields (`merchant`, `customer`, `document_id`, `document_date`, tax IDs,
-subtotal, discount, tax, adjustments, total, currency), reconstructed line
-items, validation checks with tolerances, per-field evidence/confidence and a
-manual-review summary. Missing values stay `null`; arithmetic mismatches are
-flagged and never silently corrected. `GET /api/processing/schema` describes
-the contract, and non-financial documents use the generic extraction fallback.
+## ML methodology and research
 
-## Document library and export
+- Classifier: TF-IDF (word 1-2 + char_wb 3-5) features; candidates compared (MultinomialNB, LogisticRegression, calibrated LinearSVC); validation macro-F1 selection.
+- Extraction: deterministic layout-aware rules/geometry + Decimal validation (not an ML extractor).
+- Evaluation scripts are reproducible and use authorized synthetic/local data.
 
-`POST /api/documents` runs the same pipeline and stores the upload, original
-OCR, original extraction and effective (corrected) extraction in local SQLite.
-Original evidence is preserved; corrections are append-only.
+See [docs/ML_METHODOLOGY.md](docs/ML_METHODOLOGY.md) and [docs/RESEARCH_REPRODUCIBILITY.md](docs/RESEARCH_REPRODUCIBILITY.md).
 
-```bash
-# store a processed document
-curl -F "file=@invoice.png" http://127.0.0.1:8000/api/documents
+## Measured evaluation (synthetic/authorized data only)
 
-# list/search/filter
-curl "http://127.0.0.1:8000/api/documents?q=INV-2026&category=invoice&limit=20&offset=0"
+Phase 9 ran real experiments with fixed seed (`20261212`) on project-generated/local authorized synthetic data only (no real documents). These numbers are **not real-world accuracy**.
 
-# correct a field (financial values are revalidated)
-curl -X POST http://127.0.0.1:8000/api/documents/<id>/corrections \
-  -H 'Content-Type: application/json' \
-  -d '{"fields":[{"field":"total","value":"40.70"}],"reason":"manual review"}'
+- OCR (18 cases/condition): Tesseract raw CER/WER 0.000873/0.005208 (521.7ms mean) vs RapidOCR raw 0.00305/0.034449 (2194.2ms); preprocessing improved RapidOCR slightly on this set, no CER/WER change for Tesseract.
+- Classification (synthetic held-out n=164): accuracy 1.0, macro-F1 1.0; ECE 0.246576; Brier 0.089049; noise low/med/high macro-F1 1.0; OOD probes review-flagged 5/5.
+- Extraction (synthetic n=120): layout-aware vs text-only baseline field micro-F1 1.0 vs 0.7371; validation accuracy 1.0 vs 0.7833; inconsistent detection 1.0 vs 0.75; line-item F1 1.0 vs 1.0.
 
-# export
-curl -L "http://127.0.0.1:8000/api/documents/<id>/export?format=csv" -o document.csv
-curl -L "http://127.0.0.1:8000/api/documents/export?format=xlsx" -o documents.xlsx
-```
-
-Run the ground-truth extraction evaluation:
-
-```bash
-cd backend
-../.venv/bin/python scripts/evaluate_extraction.py --documents 60 --ocr 6
-```
-
-Synthetic results are generated data and are not real-world accuracy claims.
-See [docs/EXTRACTION.md](docs/EXTRACTION.md).
-
-## Frontend setup
-
-```bash
-cd frontend
-npm ci
-npm run dev
-```
-
-Vite serves the app at `http://127.0.0.1:5173` and proxies `/api` requests to
-the backend on port 8000.
+See [docs/RESEARCH_REPRODUCIBILITY.md](docs/RESEARCH_REPRODUCIBILITY.md) for commands and limitations.
 
 ## Tests
 
 ```bash
 # backend
-cd backend && source ../.venv/bin/activate && pytest
+. .venv/bin/activate
+cd backend
+pytest -q
 
 # frontend
-cd frontend && npm test
+cd frontend
+npm test
+npm run build
 ```
 
-Production build:
+## Known limitations
 
-```bash
-cd frontend && npm run build
-```
+- No real-world labeled document evaluation; reported metrics are synthetic/small-sample.
+- OCR/extraction quality on real scans may differ substantially.
+- Classification confidence is not calibrated on real documents.
+- PaddleOCR is not usable on the reference dev host (Paddle/PIR issue); RapidOCR+Tesseract are used.
+- PDF evidence overlay is metadata-only in UI (image bbox overlay supported).
+- Search is SQLite LIKE (no FTS/ranking).
+- No authentication, no multi-user support, no batch upload.
+- No handwriting/non-English support.
+- Correction API covers exposed field/line-item/category edits; not every possible schema field has a dedicated endpoint.
+- Local storage is unencrypted (single-user local MVP).
 
-## Configuration
+## Security & privacy notes
 
-Backend settings use the `DOCUSTRUCT_` environment prefix and may be supplied
-through a local `.env` file. See `backend/.env.example`. Never commit real
-secrets.
-
-The application binds to `127.0.0.1` by default. It has no authentication
-because it is a single-user local application.
+- Binds to `127.0.0.1` by default.
+- No secrets committed; config via `DOCUSTRUCT_` env vars / local `.env`.
+- Uploaded files and DB are stored locally under ignored `storage/`.
+- Model artifacts are treated as trusted local files (manifest/hash checked by app loader).
 
 ## License
 
