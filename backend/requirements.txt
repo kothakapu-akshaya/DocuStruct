@@ -17,3 +17,8 @@ pypdfium2==5.15.2
 pytesseract==0.3.13
 rapidocr==3.10.1
 onnxruntime==1.32.0
+
+# Classification (Phase 4)
+scikit-learn==1.10.0
+scipy==1.18.1
+joblib==1.6.0
