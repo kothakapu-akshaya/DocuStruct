@@ -89,10 +89,10 @@ h3, h4 { margin: 0; }
 .notice.ok { background: var(--ok-soft); color: var(--ok); }
 .notice.error { background: var(--danger-soft); color: var(--danger); }
 
-.layout { display: grid; gap: 16px; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .panel {
   background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius);
-  box-shadow: var(--shadow); padding: 20px;
+  box-shadow: var(--shadow); padding: 20px; min-width: 0;
 }
 .panel-header { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; margin-bottom: 16px; }
 .panel-header.wrap { flex-wrap: wrap; }
