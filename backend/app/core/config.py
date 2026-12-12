@@ -28,6 +28,28 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = 8000
 
+    # Document input limits
+    max_upload_bytes: int = 15 * 1024 * 1024
+    max_pdf_pages: int = 20
+    max_image_pixels: int = 40_000_000
+    pdf_render_dpi: int = 200
+    max_render_dpi: int = 300
+
+    # OCR
+    ocr_engine: str = "rapidocr"
+    ocr_language: str = "en"
+    ocr_max_side: int = 2600
+    tesseract_cmd: str = "tesseract"
+    tessdata_prefix: str | None = None
+
+    # Preprocessing
+    analysis_max_side: int = 1200
+    preprocess_target_min_side: int = 1400
+    preprocess_max_side: int = 3000
+
+    # Local model cache (ignored by Git)
+    model_cache_dir: str = "model-cache"
+
     allowed_origins: list[str] = Field(
         default_factory=lambda: [
             "http://127.0.0.1:5173",
