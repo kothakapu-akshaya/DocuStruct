@@ -66,6 +66,8 @@ frontend uses relative URLs and avoids CORS in normal use.
 | POST | `/api/ocr` | Decode, assess, preprocess and OCR an image or PDF |
 | GET | `/api/classification/model` | Describe the installed classifier |
 | POST | `/api/classification/classify` | Classify normalised OCR text |
+| GET | `/api/processing/schema` | Describe extraction, validation and review contract |
+| POST | `/api/processing/process` | OCR, classify and structurally extract one document |
 | GET | `/api/docs` | Interactive OpenAPI documentation |
 | GET | `/api/openapi.json` | OpenAPI schema |
 
@@ -110,8 +112,26 @@ Uncertain predictions (`confidence < review_threshold` or a narrow top-1 vs
 top-2 margin) are marked `review_required` and routed to generic extraction.
 Uncalibrated decision scores are never exposed as probabilities.
 
-Future phases add document CRUD, financial extraction and export routes under
-the same `/api` prefix.
+## Extraction pipeline
+
+```
+OcrResult pages + classifier route
+  → reconstruct_layout       (row merge, proportional word boxes)
+  → label/value association  (explicit synonyms, same-line then below)
+  → line-item reconstruction (header columns, continuation rows, math check)
+  → Decimal validation       (line math, subtotal sum, totals reconciliation)
+  → confidence + review flags
+  → ExtractionResult         (fields, items, evidence, validation, review)
+```
+
+Financial extraction is applied only for `invoice`, `bill` and `receipt` when
+the classifier route is `financial_extraction`; everything else uses the
+generic fallback. `ProcessingResult` keeps the full original OCR output next to
+the structured record. Extraction is deterministic and rule/geometry-based;
+the trained classifier remains the only ML component in this path.
+
+Future phases add document CRUD, persistence, correction collection and export
+routes under the same `/api` prefix.
 
 ## Dependency management
 

@@ -11,6 +11,13 @@ on CPU after initial setup.
 
 ## Status
 
+Phase 5 adds layout-aware structured extraction and financial validation:
+geometry-based line reconstruction, label/value association, line-item table
+reconstruction, `Decimal` arithmetic checks, per-field evidence and confidence,
+manual-review flags, a generic fallback, and an end-to-end
+`POST /api/processing/process` that chains the existing OCR and trained
+classifier. See [docs/EXTRACTION.md](docs/EXTRACTION.md).
+
 Phase 4 adds custom-trained document classification: a reproducible synthetic
 dataset with OCR-derived text and template-family isolation, TF-IDF
 (word + character n-gram) features, genuinely trained Naive Bayes, Logistic
@@ -20,8 +27,7 @@ verified model artifact loaded by `POST /api/classification/classify`.
 Phase 3 provides bounded image/PDF loading, image-quality assessment, adaptive
 preprocessing, and an OCR abstraction with real CPU engines (RapidOCR and
 Tesseract), returning normalised text, bounding boxes and confidences through
-`POST /api/ocr`. Financial extraction, persistence and export remain in later
-phases.
+`POST /api/ocr`. Persistence and export remain in later phases.
 
 The foundation from Phase 2 — repository structure, dependency management, a
 FastAPI backend with a health endpoint, a React + TypeScript frontend shell,
@@ -115,6 +121,37 @@ text returns `422`. Model metadata is available at
 Serialized models use joblib/pickle and are only loaded from the application's
 configured model directory after a manifest SHA-256 check. Never point the
 service at an untrusted artifact.
+
+## Structured extraction and validation
+
+`POST /api/processing/process` runs the complete local pipeline:
+
+```
+image / scanned PDF → OCR → classification → layout-aware extraction
+                    → line items → Decimal validation → review flags
+```
+
+```bash
+curl -F "file=@invoice.png" http://127.0.0.1:8000/api/processing/process
+```
+
+The response preserves the original OCR lines and boxes, and adds structured
+fields (`merchant`, `customer`, `document_id`, `document_date`, tax IDs,
+subtotal, discount, tax, adjustments, total, currency), reconstructed line
+items, validation checks with tolerances, per-field evidence/confidence and a
+manual-review summary. Missing values stay `null`; arithmetic mismatches are
+flagged and never silently corrected. `GET /api/processing/schema` describes
+the contract, and non-financial documents use the generic extraction fallback.
+
+Run the ground-truth extraction evaluation:
+
+```bash
+cd backend
+../.venv/bin/python scripts/evaluate_extraction.py --documents 60 --ocr 6
+```
+
+Synthetic results are generated data and are not real-world accuracy claims.
+See [docs/EXTRACTION.md](docs/EXTRACTION.md).
 
 ## Frontend setup
 
