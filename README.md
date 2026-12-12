@@ -11,10 +11,15 @@ on CPU after initial setup.
 
 ## Status
 
-Phase 2 foundation: repository structure, dependency management, a FastAPI
-backend with a health endpoint, a React + TypeScript frontend shell, baseline
-tests and CI. OCR, classification and extraction are implemented in later
-phases.
+Phase 3 adds bounded image/PDF loading, image-quality assessment, adaptive
+preprocessing, and an OCR abstraction with real CPU engines (RapidOCR and
+Tesseract), returning normalised text, bounding boxes and confidences through
+`POST /api/ocr`. Classification, financial extraction, persistence and export
+remain in later phases.
+
+The foundation from Phase 2 — repository structure, dependency management, a
+FastAPI backend with a health endpoint, a React + TypeScript frontend shell,
+baseline tests and CI — is unchanged.
 
 ## Repository layout
 
@@ -30,9 +35,11 @@ docs/        Public architecture and setup notes
 - Python 3.13
 - Node.js 22.12+ (24 LTS or 26.x tested)
 - A local SQLite library (bundled with Python)
+- Tesseract 5 with the `eng` language data (optional fallback engine; the
+  default RapidOCR engine ships its ONNX models inside the wheel)
 
-OCR engines, document datasets and model weights are **not** part of this
-phase. They will be documented with the phases that introduce them.
+OCR model files are downloaded or bundled locally and stored outside Git
+(`model-cache/`, ignored). No document data leaves the machine.
 
 ## Backend setup
 
@@ -52,6 +59,16 @@ Health check:
 ```bash
 curl http://127.0.0.1:8000/api/health
 ```
+
+OCR:
+
+```bash
+curl -F "file=@page.png" -F "engine=rapidocr" http://127.0.0.1:8000/api/ocr
+```
+
+Available engines are listed at `GET /api/ocr/engines`. Each page returns the
+normalised text, lines/tokens with bounding boxes, per-token confidence and the
+quality metrics that drove preprocessing.
 
 ## Frontend setup
 

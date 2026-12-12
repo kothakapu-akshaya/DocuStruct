@@ -8,3 +8,12 @@ python-multipart==0.0.34
 sqlalchemy==2.1.10
 openpyxl==3.1.5
 python-dotenv==1.2.4
+
+# OCR and image processing (Phase 3)
+numpy==2.3.5
+pillow==13.0.0
+opencv-python-headless==5.1.0.95
+pypdfium2==5.15.2
+pytesseract==0.3.13
+rapidocr==3.10.1
+onnxruntime==1.32.0
