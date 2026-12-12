@@ -1,9 +1,12 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+// @ts-ignore node built-ins are available in the Vitest runtime
+import { readFileSync } from "node:fs";
+// @ts-ignore node built-ins are available in the Vitest runtime
+import { resolve } from "node:path";
 
 describe("layout CSS regression guards", () => {
-  const css = readFileSync(resolve(import.meta.dirname, "index.css"), "utf8");
+  const dir = (import.meta as unknown as { dirname: string }).dirname;
+  const css = readFileSync(resolve(dir, "index.css"), "utf8") as string;
 
   it("prevents mobile horizontal overflow by constraining grid children", () => {
     // Regression: on narrow viewports the .panel grid item expanded to its
