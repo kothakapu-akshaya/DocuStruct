@@ -64,6 +64,8 @@ frontend uses relative URLs and avoids CORS in normal use.
 | GET | `/api/health` | Liveness probe: status, service name, version |
 | GET | `/api/ocr/engines` | List OCR engines available on this host |
 | POST | `/api/ocr` | Decode, assess, preprocess and OCR an image or PDF |
+| GET | `/api/classification/model` | Describe the installed classifier |
+| POST | `/api/classification/classify` | Classify normalised OCR text |
 | GET | `/api/docs` | Interactive OpenAPI documentation |
 | GET | `/api/openapi.json` | OpenAPI schema |
 
@@ -86,8 +88,30 @@ upload bytes
 Engines implement a small protocol (`is_available`, `recognize`) and are
 registered by name, so adding an engine does not change the API or routes.
 
-Future phases add document CRUD, classification, extraction and export routes
-under the same `/api` prefix.
+## Classification pipeline
+
+```
+OCR normalised text
+  → normalise_for_classification   (NFKC, case fold, whitespace collapse)
+  → TF-IDF word (1–2) + char_wb (3–5) feature union
+  → selected classifier            (MultinomialNB / LogisticRegression /
+                                    calibrated LinearSVC)
+  → probability, margin, review_required, route
+```
+
+The classifier is a project-trained scikit-learn pipeline persisted with
+joblib. Loading requires a matching SHA-256 manifest and a valid schema;
+artifacts are only read from the configured model directory. Training data,
+splits and metrics are produced by public scripts under `backend/scripts/`;
+generated datasets, experiment results and model binaries remain in ignored
+local storage.
+
+Uncertain predictions (`confidence < review_threshold` or a narrow top-1 vs
+top-2 margin) are marked `review_required` and routed to generic extraction.
+Uncalibrated decision scores are never exposed as probabilities.
+
+Future phases add document CRUD, financial extraction and export routes under
+the same `/api` prefix.
 
 ## Dependency management
 
@@ -117,5 +141,15 @@ and arrive in later phases.
 Implemented: bounded image/PDF loading, quality assessment, adaptive
 preprocessing, OCR abstraction and two real engines.
 
-Deliberately not implemented: classification, financial-field extraction,
-database persistence, export and dataset acquisition. Phase 4 onward.
+Deliberately not implemented in Phase 3: classification, financial-field
+extraction, database persistence, export and dataset acquisition.
+
+## Phase 4 scope boundaries
+
+Implemented: reproducible synthetic dataset generation, template-family
+splits, OCR-derived training samples, TF-IDF features, three trained model
+families plus baselines, validation-based selection, held-out evaluation,
+verified artifact serialization and a classification API.
+
+Deliberately not implemented in Phase 4: financial-field extraction, line
+items, persistence, exports and frontend redesign. Phase 5 onward.
