@@ -65,6 +65,13 @@ class Settings(BaseSettings):
     extraction_money_tolerance: float = 0.02
     extraction_max_line_items: int = 500
 
+    # Local persistence and export (Phase 6). Uploaded documents and the
+    # SQLite database live under ignored local storage by default.
+    storage_dir: str = str(_PROJECT_ROOT / "storage")
+    database_url: str = f"sqlite:///{_PROJECT_ROOT / 'storage' / 'docustruct.db'}"
+    max_export_documents: int = 5000
+    max_page_size: int = 100
+
     allowed_origins: list[str] = Field(
         default_factory=lambda: [
             "http://127.0.0.1:5173",
