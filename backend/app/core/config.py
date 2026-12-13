@@ -72,6 +72,13 @@ class Settings(BaseSettings):
     max_export_documents: int = 5000
     max_page_size: int = 100
 
+    # Expansion foundations (E02 / #11). Defaults preserve existing offline,
+    # localhost-only MVP behavior. New pipelines remain opt-in until implemented.
+    schema_migrations_enabled: bool = True
+    enable_template_extraction: bool = False
+    enable_handwriting_ocr: bool = False
+    enable_training_workflows: bool = False
+
     allowed_origins: list[str] = Field(
         default_factory=lambda: [
             "http://127.0.0.1:5173",

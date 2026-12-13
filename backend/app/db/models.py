@@ -4,13 +4,17 @@ The database stores the *original* OCR and extraction payloads exactly as the
 processing pipeline produced them.  Manual edits are recorded separately as an
 append-only correction log; the effective (corrected) extraction is derived
 from the originals plus that log, so original evidence is never overwritten.
+
+Expansion foundations (E02 / #11) add versioned template/artifact metadata and
+an additive migration history table. These are metadata-only primitives and do
+not change existing extraction behavior.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -110,4 +114,65 @@ class Correction(Base):
         }
 
 
-__all__ = ["Base", "Correction", "Document", "utc_now_iso"]
+class SchemaMigration(Base):
+    """Applied additive schema migration record."""
+
+    __tablename__ = "schema_migrations"
+
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    applied_at: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
+class TemplateVersion(Base):
+    """Versioned template/schema metadata (foundation for #15+)."""
+
+    __tablename__ = "template_versions"
+    __table_args__ = (
+        UniqueConstraint("template_id", "version", name="uq_template_versions_id_version"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    template_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    version: Mapped[str] = mapped_column(String(64), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="draft")
+    task: Mapped[str] = mapped_column(String(64), nullable=False, default="extraction")
+    schema_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    checksum: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
+class ModelArtifact(Base):
+    """Versioned ML/model artifact metadata registry."""
+
+    __tablename__ = "model_artifacts"
+    __table_args__ = (
+        UniqueConstraint("name", "version", "task", name="uq_model_artifacts_name_version_task"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    version: Mapped[str] = mapped_column(String(64), nullable=False)
+    task: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    engine_family: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    artifact_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    artifact_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    config_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    metrics_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    source: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
+__all__ = [
+    "Base",
+    "Correction",
+    "Document",
+    "ModelArtifact",
+    "SchemaMigration",
+    "TemplateVersion",
+    "utc_now_iso",
+]

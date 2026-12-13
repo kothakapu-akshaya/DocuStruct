@@ -61,12 +61,29 @@ def get_session_factory(url: str) -> sessionmaker[Session]:
     return factory
 
 
-def init_db(url: str) -> None:
-    """Create missing tables. Safe to call repeatedly."""
+def init_db(url: str) -> dict[str, object]:
+    """Create missing tables and apply additive migrations.
 
+    Safe to call repeatedly. Existing rows are preserved.
+    """
+
+    from app.core import config as config_module
+    from app.db.migrations import apply_migrations
     from app.db.models import Base
 
-    Base.metadata.create_all(get_engine(url))
+    engine = get_engine(url)
+    Base.metadata.create_all(engine)
+    if not config_module.get_settings().schema_migrations_enabled:
+        return {
+            "current_version": 0,
+            "latest_version": 0,
+            "applied_versions": [],
+            "applied_now": [],
+            "bootstrapped_versions": [],
+            "pending": [],
+            "skipped": True,
+        }
+    return apply_migrations(engine)
 
 
 def reset_db_state() -> None:
