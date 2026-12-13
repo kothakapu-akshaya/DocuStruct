@@ -42,7 +42,7 @@ flowchart LR
   A --> M[(Local model cache\nmodel-cache/)]
 ```
 
-More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Expansion contract: [docs/EXPANSION_ARCHITECTURE.md](docs/EXPANSION_ARCHITECTURE.md).
 
 ## Repository layout
 

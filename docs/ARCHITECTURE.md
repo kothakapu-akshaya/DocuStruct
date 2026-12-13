@@ -181,6 +181,10 @@ erDiagram
 - Model artifacts loaded only from configured local directory; manifest/hash validated.
 - Local DB/uploads are stored under ignored `storage/`.
 
+## Expansion contract
+
+The planned expansion program (E01-E17, issues #10-#26) is governed by [docs/EXPANSION_ARCHITECTURE.md](EXPANSION_ARCHITECTURE.md). That contract defines module boundaries, compatibility/versioning rules, additive SQLite migration strategy, privacy/security constraints, and non-regression requirements (existing financial extraction, stored documents, and offline CPU operation must be preserved).
+
 ## Known architectural limitations
 
 - SQLite LIKE search (no FTS5 ranking).
