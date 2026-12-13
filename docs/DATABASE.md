@@ -96,6 +96,26 @@ Columns:
 - Filters: category, financial, validation status, review required, source type, date range.
 - Pagination: `limit`/`offset` with total/pages in API response.
 
+## Schema migrations (additive)
+
+DocuStruct uses a small additive migration runner for local SQLite (`backend/app/db/migrations.py`).
+
+- On startup, `init_db()` creates missing declared tables and applies pending migrations.
+- Applied migrations are recorded in `schema_migrations` (`version`, `name`, `applied_at`).
+- Legacy databases that already contain `documents`/`corrections` but no migration history are bootstrapped as baseline without modifying existing rows.
+- Migrations are idempotent and forward-only. Failed migrations are not recorded as applied.
+
+Current expansion-foundation metadata tables (E02 / #11):
+- `template_versions`: versioned template/schema metadata (`template_id`, `version`, `status`, `schema_json`, checksum/timestamps).
+- `model_artifacts`: model/artifact registry metadata (`name`, `version`, `task`, path/hash/config/metrics/source).
+
+### Migration/rollback notes
+
+- Before upgrading an existing local installation, back up `storage/docustruct.db` and the `storage/` directory (uploads/original files).
+- Rollback is performed by restoring the backup DB/files. No destructive downgrade is executed automatically.
+- Migrations are additive by design; existing `documents` and `corrections` rows are preserved.
+- Do not delete or edit migration rows manually unless performing a controlled recovery from a verified backup.
+
 ## Storage layout (local)
 
 - DB: `storage/docustruct.db` (default)
@@ -104,7 +124,7 @@ Columns:
 ## Limitations
 
 - No FTS5/full-text ranking.
-- No schema migrations framework yet (simple create-all initialization).
+- Migration framework is intentionally minimal (SQLite/local additive migrations only; no automatic downgrade).
 - No encryption-at-rest.
 - No multi-user ownership/ACL model.
 - SQLite is suitable for local single-user MVP, not concurrent multi-user workloads.
