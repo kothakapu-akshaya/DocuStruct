@@ -119,3 +119,20 @@ These are actual measured results from a local run (seed 20261212), **not real-w
 - Calibration on real documents is unknown.
 - Text-only baseline is intentionally simple.
 - Real labeled invoice/receipt datasets require explicit approval/licensing review before use.
+
+## 6) Handwriting fine-tuning prototype (synthetic/local manifest data)
+
+```bash
+cd backend
+../.venv/bin/python scripts/generate_handwriting_dataset.py --output-dir ../datasets/handwriting --seed 20261220
+OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS=2 \
+flock /tmp/docustruct-heavy.lock ../.venv/bin/python scripts/train_handwriting.py \
+  --manifest ../datasets/handwriting/manifest.json \
+  --base-model-dir ../model-cache/handwriting/trocr-small-handwritten \
+  --output-dir ../model-cache/handwriting/finetuned-synthetic \
+  --report-out ../experiments/handwriting/training-report.json \
+  --seed 20261220 --epochs 2 --learning-rate 5e-5 --batch-size 2
+```
+
+See `docs/TRAINING.md` for the manifest schema, artifact verification and
+limitations. Raw reports/checkpoints remain local and ignored.

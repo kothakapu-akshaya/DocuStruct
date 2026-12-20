@@ -18,6 +18,7 @@ DocuStruct is a local, CPU-only, single-user web application that turns uploaded
 - Image quality assessment + adaptive preprocessing (resize/CLAHE/unsharp/deskew as needed).
 - OCR with engine abstraction: **RapidOCR** (default/primary on this host) and **Tesseract** (baseline/fallback).
 - Optional offline CPU **handwriting/mixed OCR prototype** (pretrained TrOCR small, opt-in, disabled by default): [docs/HANDWRITING.md](docs/HANDWRITING.md).
+- Offline **custom model training/evaluation workflow** (validated dataset manifests, CPU handwriting fine-tuning, verified artifacts): [docs/TRAINING.md](docs/TRAINING.md).
 - Custom-trained scikit-learn classifier (`invoice`, `bill`, `receipt`, `general_document`) with uncertainty/review routing.
 - Layout-aware financial extraction (fields + line items) with evidence bboxes, confidence, and Decimal validation.
 - Generic extraction fallback for non-financial/general documents.
