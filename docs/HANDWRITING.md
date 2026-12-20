@@ -118,7 +118,9 @@ and ignored by Git.
   to handwriting. No learned printed-vs-handwriting classifier yet.
 - TrOCR runs once per line crop; mixed processing is slower than printed OCR.
   Batching/tiling and skipping TrOCR on confident printed lines are deferred.
-- No custom handwriting training/fine-tuning (`#20` / E11) has been done.
+- A local decoder fine-tuning workflow and dataset manifest validation are
+  available in `docs/TRAINING.md` (`#20` / E11); fine-tuned checkpoints are
+  local/ignored artifacts and must be validated before use.
 - No real-world handwriting evaluation (`#26` / E17) has been done.
 - Low-confidence handling is a line-level review flag; review-queue integration
   (`#23`) and medical template verification (`#21`) are separate follow-ups.
