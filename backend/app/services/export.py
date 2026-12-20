@@ -29,6 +29,8 @@ DOCUMENT_COLUMNS = (
     "classifier_category",
     "category_override",
     "route",
+    "template_id",
+    "template_version",
     "financial",
     "validation_status",
     "review_required",
@@ -39,7 +41,9 @@ DOCUMENT_COLUMNS = (
     "total",
     "currency",
     "line_item_count",
+    "table_count",
     "correction_count",
+    "full_text",
     "created_at",
     "updated_at",
 )
@@ -65,6 +69,27 @@ CORRECTION_COLUMNS = (
     "new_value",
     "reason",
     "created_at",
+)
+
+FIELD_COLUMNS = (
+    "document_id",
+    "key",
+    "label",
+    "type",
+    "value",
+    "status",
+    "required",
+    "confidence",
+    "needs_review",
+)
+
+TABLE_COLUMNS = (
+    "document_id",
+    "table",
+    "row_index",
+    "column",
+    "value",
+    "status",
 )
 
 
@@ -97,6 +122,8 @@ def _document_row(record: dict[str, Any]) -> dict[str, Any]:
         "classifier_category": record.get("classifier_category"),
         "category_override": record.get("category_override"),
         "route": record.get("route"),
+        "template_id": record.get("template_id"),
+        "template_version": record.get("template_version"),
         "financial": record.get("financial"),
         "validation_status": record.get("validation_status"),
         "review_required": record.get("review_required"),
@@ -107,21 +134,29 @@ def _document_row(record: dict[str, Any]) -> dict[str, Any]:
         "total": summary.get("total"),
         "currency": summary.get("currency"),
         "line_item_count": record.get("line_item_count"),
+        "table_count": record.get("table_count"),
         "correction_count": record.get("correction_count"),
+        "full_text": record.get("full_text"),
         "created_at": record.get("created_at"),
         "updated_at": record.get("updated_at"),
         "line_items": extraction.get("line_items") or [],
+        "fields": extraction.get("fields") or {},
+        "tables": extraction.get("tables") or {},
     }
 
 
 def _csv_bytes(records: list[dict[str, Any]]) -> bytes:
     buffer = io.StringIO(newline="")
     writer = csv.writer(buffer, lineterminator="\r\n")
-    writer.writerow(DOCUMENT_COLUMNS + ("line_items_json",))
+    writer.writerow(
+        DOCUMENT_COLUMNS + ("line_items_json", "dynamic_fields_json", "tables_json")
+    )
     for record in records:
         row = _document_row(record)
         values = [_spreadsheet_safe(row.get(column)) for column in DOCUMENT_COLUMNS]
         values.append(_spreadsheet_safe(row["line_items"]))
+        values.append(_spreadsheet_safe(row["fields"]))
+        values.append(_spreadsheet_safe(row["tables"]))
         writer.writerow(values)
     return buffer.getvalue().encode("utf-8")
 
@@ -140,12 +175,49 @@ def _xlsx_bytes(records: list[dict[str, Any]]) -> bytes:
     line_items_sheet.append(list(LINE_ITEM_COLUMNS))
     corrections_sheet = workbook.create_sheet("Corrections")
     corrections_sheet.append(list(CORRECTION_COLUMNS))
+    fields_sheet = workbook.create_sheet("Fields")
+    fields_sheet.append(list(FIELD_COLUMNS))
+    tables_sheet = workbook.create_sheet("Tables")
+    tables_sheet.append(list(TABLE_COLUMNS))
 
     for record in records:
         row = _document_row(record)
         documents.append(
             [_spreadsheet_safe(row.get(column)) for column in DOCUMENT_COLUMNS]
         )
+        for key, field in row["fields"].items():
+            if not isinstance(field, dict):
+                continue
+            fields_sheet.append(
+                [
+                    _spreadsheet_safe(record.get("id")),
+                    _spreadsheet_safe(key),
+                    _spreadsheet_safe(field.get("label")),
+                    _spreadsheet_safe(field.get("type")),
+                    _spreadsheet_safe(field.get("value")),
+                    _spreadsheet_safe(field.get("status")),
+                    _spreadsheet_safe(field.get("required")),
+                    _spreadsheet_safe(field.get("confidence")),
+                    _spreadsheet_safe(field.get("needs_review")),
+                ]
+            )
+        for table_key, table in row["tables"].items():
+            if not isinstance(table, dict):
+                continue
+            for table_row in table.get("rows") or []:
+                for column, cell in (table_row.get("cells") or {}).items():
+                    if not isinstance(cell, dict):
+                        continue
+                    tables_sheet.append(
+                        [
+                            _spreadsheet_safe(record.get("id")),
+                            _spreadsheet_safe(table_key),
+                            _spreadsheet_safe(table_row.get("index")),
+                            _spreadsheet_safe(column),
+                            _spreadsheet_safe(cell.get("value")),
+                            _spreadsheet_safe(cell.get("status")),
+                        ]
+                    )
         for item in row["line_items"]:
             line_items_sheet.append(
                 [
@@ -191,6 +263,8 @@ def _txt_bytes(records: list[dict[str, Any]]) -> bytes:
             f"Record ID: {record.get('id')}",
             f"Category: {record.get('category')} (classifier: {record.get('classifier_category')})",
             f"Route: {record.get('route')} | Financial: {record.get('financial')}",
+            f"Template: {_plain(record.get('template_id'))} "
+            f"(version {_plain(record.get('template_version'))})",
             f"Validation: {record.get('validation_status')} | Review required: {record.get('review_required')}",
             f"Created: {record.get('created_at')} | Updated: {record.get('updated_at')}",
             "",
@@ -213,6 +287,35 @@ def _txt_bytes(records: list[dict[str, Any]]) -> bytes:
                 f"unit {_plain(item.get('unit_price'))} | "
                 f"amount {_plain(item.get('amount'))}"
             )
+        lines.extend(["", "Template fields:"])
+        fields = row["fields"]
+        if not fields:
+            lines.append("  (none)")
+        for key, field in fields.items():
+            if isinstance(field, dict):
+                lines.append(
+                    f"  {key}: {_plain(field.get('value'))} "
+                    f"[{_plain(field.get('status'))}]"
+                )
+        lines.extend(["", "Tables:"])
+        tables = row["tables"]
+        if not tables:
+            lines.append("  (none)")
+        for table_key, table in tables.items():
+            if not isinstance(table, dict):
+                continue
+            lines.append(f"  {table_key}:")
+            for table_row in table.get("rows") or []:
+                cells = table_row.get("cells") or {}
+                rendered = " | ".join(
+                    f"{column}={_plain(cell.get('value'))}"
+                    for column, cell in cells.items()
+                    if isinstance(cell, dict)
+                )
+                lines.append(f"    row {table_row.get('index')}: {rendered}")
+        lines.extend(
+            ["", "Full text:", str(record.get("full_text") or "") or "(none)"]
+        )
         validation = (record.get("extraction") or {}).get("validation") or {}
         lines.extend(
             [

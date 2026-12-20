@@ -332,7 +332,8 @@ def test_exports_csv_json_xlsx_txt(
     xlsx_response = client.get(f"/api/documents/{created['id']}/export?format=xlsx")
     assert xlsx_response.status_code == 200
     workbook = load_workbook(io.BytesIO(xlsx_response.content))
-    assert workbook.sheetnames == ["Documents", "Line Items", "Corrections"]
+    expected = {"Documents", "Line Items", "Corrections", "Fields", "Tables"}
+    assert set(workbook.sheetnames) == expected
     assert workbook["Documents"]["A2"].value == created["id"]
 
     txt_response = client.get(f"/api/documents/{created['id']}/export?format=txt")

@@ -109,6 +109,13 @@ Current expansion-foundation metadata tables (E02 / #11):
 - `template_versions`: versioned template/schema metadata (`template_id`, `version`, `status`, `schema_json`, checksum/timestamps). Managed by the template CRUD API (E06 / #15); see `docs/TEMPLATES.md` for the stored definition format.
 - `model_artifacts`: model/artifact registry metadata (`name`, `version`, `task`, path/hash/config/metrics/source).
 
+Storage/review v2 tables and columns (E13/E14 / #22 #23, migration `003_storage_review_v2`):
+- `documents.template_id`, `documents.template_version`: the template/schema selection used when the record was processed (NULL for legacy MVP records).
+- `documents.full_text`: persistent full text used for search; backfilled from the stored OCR payload for pre-existing rows.
+- `document_audit_events`: append-only provenance (`processed`, `correction`) with template/schema/model versions and a payload summary.
+- `confidence_observations`: confidence/calibration inputs written at processing time and by evaluation runs (see `GET /api/processing/calibration`).
+- Existing `documents`/`corrections` rows remain readable and unchanged; column creation is guarded so the migration is idempotent on databases already created by SQLAlchemy `create_all`.
+
 ### Migration disabling (controlled recovery)
 
 - `DOCUSTRUCT_SCHEMA_MIGRATIONS_ENABLED=false` skips migration tracking/application in `init_db()`.

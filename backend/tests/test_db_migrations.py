@@ -141,8 +141,10 @@ def test_fresh_db_migration_is_idempotent(tmp_path: Path) -> None:
             rows = conn.execute(
                 text("SELECT version, name FROM schema_migrations ORDER BY version")
             ).fetchall()
-        assert [int(row[0]) for row in rows] == [1, 2]
-        assert len(rows) == 2
+        assert [int(row[0]) for row in rows] == list(
+            range(1, LATEST_SCHEMA_VERSION + 1)
+        )
+        assert len(rows) == LATEST_SCHEMA_VERSION
     finally:
         reset_db_state()
 
@@ -223,7 +225,7 @@ def test_legacy_migration_is_idempotent_and_preserves_corrections(tmp_path: Path
             migration_rows = conn.execute(text("SELECT COUNT(*) FROM schema_migrations")).scalar_one()
         assert doc_count == 1
         assert correction_count == 1
-        assert migration_rows == 2
+        assert migration_rows == LATEST_SCHEMA_VERSION
     finally:
         reset_db_state()
 
@@ -252,7 +254,7 @@ def test_migration_failure_does_not_record_version(tmp_path: Path) -> None:
 
         status = get_migration_status(get_engine(db_url))
         assert 99 not in status["applied_versions"]
-        assert status["current_version"] == 2
+        assert status["current_version"] == LATEST_SCHEMA_VERSION
 
         with get_engine(db_url).begin() as conn:
             row = conn.execute(
@@ -309,7 +311,7 @@ def test_partial_migration_changes_roll_back_and_retry_succeeds(tmp_path: Path) 
         # Failed migration is not recorded and partial schema/data changes rolled back.
         status = get_migration_status(get_engine(db_url))
         assert 99 not in status["applied_versions"]
-        assert status["current_version"] == 2
+        assert status["current_version"] == LATEST_SCHEMA_VERSION
         with engine.begin() as conn:
             tables = {
                 row[0]
@@ -392,7 +394,7 @@ def test_migration_disabling_behaves_as_documented(
         assert result["skipped"] is True
         assert result["current_version"] == 0
         assert result["latest_version"] == LATEST_SCHEMA_VERSION
-        assert result["pending"] == [1, 2]
+        assert result["pending"] == list(range(1, LATEST_SCHEMA_VERSION + 1))
 
         engine = get_engine(db_url)
         with engine.begin() as conn:

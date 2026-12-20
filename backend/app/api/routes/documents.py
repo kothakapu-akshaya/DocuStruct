@@ -32,11 +32,20 @@ from app.services.classification.labels import LABELS
 from app.services.export import EXPORT_FORMATS, export_filename, export_records
 from app.services.ingestion import read_upload_bounded
 from app.services.ocr import DocumentError, OcrEngineError
+from app.services.processing import TemplateSelection
+
+from app.services.extraction.template_engine import (
+    load_template_schema,
+)
+from app.services.templates import TemplateNotFoundError, TemplateValidationError
+from app.services.templates import service as templates_service
 
 router = APIRouter(tags=["documents"])
 
 VALIDATION_STATUSES = ("ok", "mismatch", "insufficient_data", "not_applicable")
 _SORT_FIELDS = ("created_at", "updated_at", "filename", "category", "validation_status")
+#: Pseudo template ids selecting the classification-independent generic profile.
+GENERIC_TEMPLATE_IDS = ("generic", "profile")
 
 
 class FieldCorrectionInput(BaseModel):
@@ -52,10 +61,22 @@ class LineItemCorrectionInput(BaseModel):
     amount: str | None = Field(default=None, max_length=64)
 
 
+class TableCellCorrectionInput(BaseModel):
+    """One dynamic table cell correction (#22)."""
+
+    table: str = Field(min_length=1, max_length=64)
+    row: int = Field(ge=0, le=10_000)
+    column: str = Field(min_length=1, max_length=64)
+    value: str | None = Field(default=None, max_length=2000)
+
+
 class CorrectionRequest(BaseModel):
     category: Literal["invoice", "bill", "receipt", "general_document"] | None = None
     fields: list[FieldCorrectionInput] = Field(default_factory=list, max_length=100)
     line_items: list[LineItemCorrectionInput] = Field(
+        default_factory=list, max_length=500
+    )
+    table_cells: list[TableCellCorrectionInput] = Field(
         default_factory=list, max_length=500
     )
     reason: str | None = Field(default=None, max_length=500)
@@ -124,6 +145,9 @@ def _query_filters(
     source_type: str | None,
     date_from: date | None,
     date_to: date | None,
+    template_id: str | None = None,
+    field_name: str | None = None,
+    field_value: str | None = None,
 ) -> dict[str, object]:
     if category is not None and category not in LABELS:
         raise HTTPException(status_code=422, detail=f"unsupported category {category!r}")
@@ -135,6 +159,11 @@ def _query_filters(
     if source_type is not None and source_type not in {"image", "pdf"}:
         raise HTTPException(
             status_code=422, detail=f"unsupported source type {source_type!r}"
+        )
+    if field_value is not None and not field_name:
+        raise HTTPException(
+            status_code=422,
+            detail="field_value requires field_name",
         )
     if date_from and date_to and date_from > date_to:
         raise HTTPException(
@@ -149,6 +178,9 @@ def _query_filters(
         "source_type": source_type,
         "date_from": date_from.isoformat() if date_from else None,
         "date_to": date_to.isoformat() if date_to else None,
+        "template_id": template_id,
+        "field_name": field_name,
+        "field_value": field_value,
     }
 
 
@@ -157,6 +189,50 @@ def _get_or_404(db: Session, document_id: str):
     if document is None:
         raise HTTPException(status_code=404, detail="document not found")
     return document
+
+
+def _require_template_extraction_enabled() -> None:
+    if not config_module.get_settings().enable_template_extraction:
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                "template extraction is disabled; set "
+                "DOCUSTRUCT_ENABLE_TEMPLATE_EXTRACTION=true to enable it"
+            ),
+        )
+
+
+def _resolve_template_selection(
+    db: Session, template_id: str | None, template_version: str | None
+):
+    """Resolve a template selection on the request thread (#22).
+
+    Returns ``None`` for the legacy pipeline (unchanged behavior), a generic
+    profile selection, or a schema-backed template selection.
+    """
+
+    if not template_id:
+        return None
+    _require_template_extraction_enabled()
+    if template_id in GENERIC_TEMPLATE_IDS:
+        return TemplateSelection(
+            template_id=template_id,
+            template_version=template_version,
+            generic=True,
+        )
+    try:
+        templates_service.ensure_builtin_templates(db)
+        schema, record = load_template_schema(db, template_id, template_version)
+    except TemplateNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except TemplateValidationError as exc:
+        raise HTTPException(status_code=422, detail={"errors": exc.errors}) from None
+    return TemplateSelection(
+        template_id=template_id,
+        template_version=str(record.get("version") or "") or None,
+        schema=schema,
+        record=record,
+    )
 
 
 @router.post(
@@ -169,16 +245,26 @@ async def upload_document(
     engine: str = Form("rapidocr"),
     preprocess: bool = Form(True),
     language: str = Form("en"),
+    template_id: str | None = Form(default=None, max_length=128),
+    template_version: str | None = Form(default=None, max_length=64),
+    handwriting: bool = Form(False),
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
     from app.services import ocr as ocr_service
 
+    if handwriting:
+        # Handwriting option: route the page through the mixed
+        # printed/handwritten engine (E10 / #19), which the existing OCR
+        # registry already exposes and availability-gates.
+        engine = "mixed"
     available = ocr_service.available_engines()
     if engine not in available:
         raise HTTPException(
             status_code=400,
             detail=f"engine {engine!r} is not available; choose from {available}",
         )
+
+    selection = _resolve_template_selection(db, template_id, template_version)
 
     settings = config_module.get_settings()
     try:
@@ -192,6 +278,8 @@ async def upload_document(
             engine_name=engine,
             apply_preprocessing=preprocess,
             language=language,
+            template=selection,
+            handwriting=handwriting,
         )
     except DocumentError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -225,6 +313,8 @@ def _process_document(
     engine_name: str,
     apply_preprocessing: bool,
     language: str,
+    template=None,
+    handwriting: bool = False,
 ):
     from app.services import processing as processing_service
 
@@ -234,6 +324,8 @@ def _process_document(
         engine_name=engine_name,
         apply_preprocessing=apply_preprocessing,
         language=language,
+        template=template,
+        handwriting=handwriting,
     )
 
 
@@ -247,6 +339,9 @@ def list_documents(
     source_type: str | None = Query(default=None),
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
+    template_id: str | None = Query(default=None, max_length=128),
+    field_name: str | None = Query(default=None, max_length=64),
+    field_value: str | None = Query(default=None, max_length=500),
     sort: str = Query(default="created_at"),
     order: str = Query(default="desc"),
     limit: int = Query(default=20, ge=1, le=100),
@@ -266,6 +361,9 @@ def list_documents(
         source_type=source_type,
         date_from=date_from,
         date_to=date_to,
+        template_id=template_id,
+        field_name=field_name,
+        field_value=field_value,
     )
     documents, total = repository.list_documents(
         db, **filters, sort=sort, order=order, limit=limit, offset=offset
@@ -291,6 +389,9 @@ def export_library(
     source_type: str | None = Query(default=None),
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
+    template_id: str | None = Query(default=None, max_length=128),
+    field_name: str | None = Query(default=None, max_length=64),
+    field_value: str | None = Query(default=None, max_length=500),
     sort: str = Query(default="created_at"),
     order: str = Query(default="desc"),
     db: Session = Depends(get_db),
@@ -313,6 +414,9 @@ def export_library(
         source_type=source_type,
         date_from=date_from,
         date_to=date_to,
+        template_id=template_id,
+        field_name=field_name,
+        field_value=field_value,
     )
     settings = config_module.get_settings()
     documents, total = repository.list_documents(
@@ -340,6 +444,52 @@ def export_library(
         media_type=media_type,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.get(
+    "/documents/review",
+    summary="Review queue of records needing human review (#23)",
+)
+def review_queue(
+    reason: str | None = Query(default=None, max_length=64),
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Return low-confidence, invalid and missing-required records.
+
+    Each row carries stable reason codes so a reviewer can see *why* it is in
+    the queue. Nothing is auto-accepted; human review stays mandatory.
+    """
+
+    items, total = library.list_review_queue(
+        db, reason=reason, limit=limit, offset=offset
+    )
+    return {
+        "items": items,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "page": offset // limit + 1,
+        "pages": math.ceil(total / limit) if total else 0,
+        "reason_filter": reason,
+    }
+
+
+@router.get(
+    "/documents/{document_id}/audit",
+    summary="List the append-only audit trail for one document (#23)",
+)
+def document_audit(
+    document_id: str, db: Session = Depends(get_db)
+) -> dict[str, object]:
+    _get_or_404(db, document_id)
+    events = repository.list_audit_events(db, document_id)
+    return {
+        "document_id": document_id,
+        "items": [event.to_dict() for event in events],
+        "total": len(events),
+    }
 
 
 @router.get("/documents/{document_id}", summary="Retrieve one stored document")
@@ -391,6 +541,18 @@ def correct_document(
                 detail=f"line item {index} has no correction values",
             )
         line_items.append({"index": index, **provided})
+    table_cells: list[dict[str, object]] = []
+    for cell in payload.table_cells:
+        provided = cell.model_dump(exclude_unset=True)
+        if "value" not in provided:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"table cell {cell.table}:{cell.row}:{cell.column} "
+                    "has no correction value"
+                ),
+            )
+        table_cells.append(provided)
     try:
         document, _ = library.apply_correction_request(
             db,
@@ -399,6 +561,7 @@ def correct_document(
             category_provided="category" in payload.model_fields_set,
             fields=[item.model_dump() for item in payload.fields],
             line_items=line_items,
+            table_cells=table_cells,
             reason=payload.reason,
         )
     except library.LibraryError as exc:

@@ -15,6 +15,7 @@ Migrations are forward-only and additive; no destructive downgrade is performed.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
@@ -162,6 +163,123 @@ def _migration_002_expansion_foundations(conn) -> None:
     )
 
 
+def _column_exists(conn, table: str, column: str) -> bool:
+    rows = conn.execute(text(f"PRAGMA table_info({table})")).fetchall()
+    return any(row[1] == column for row in rows)
+
+
+def _migration_003_storage_review_v2(conn) -> None:
+    """Storage/review v2 columns and tables (#22 / #23).
+
+    Additive only: three nullable/defaulted columns on ``documents`` (with a
+    full-text backfill from the stored OCR payload so existing records stay
+    searchable) plus the append-only audit and confidence-observation tables.
+    Column creation is guarded because fresh databases already have these
+    columns through SQLAlchemy ``create_all``.
+    """
+
+    if not _column_exists(conn, "documents", "template_id"):
+        conn.execute(
+            text("ALTER TABLE documents ADD COLUMN template_id VARCHAR(128)")
+        )
+    if not _column_exists(conn, "documents", "template_version"):
+        conn.execute(
+            text("ALTER TABLE documents ADD COLUMN template_version VARCHAR(64)")
+        )
+    if not _column_exists(conn, "documents", "full_text"):
+        conn.execute(text("ALTER TABLE documents ADD COLUMN full_text TEXT"))
+    # Backfill persisted full text for records created before this migration.
+    # Parsed in Python (page payloads) instead of SQL/JSON1 so the migration
+    # works on every bundled SQLite build.
+    rows = conn.execute(
+        text(
+            "SELECT id, original_ocr_json FROM documents "
+            "WHERE full_text IS NULL OR full_text = ''"
+        )
+    ).fetchall()
+    for document_id, raw in rows:
+        text_value = ""
+        try:
+            payload = json.loads(raw or "{}")
+            pages = payload.get("pages") or []
+            text_value = "\n\n".join(
+                str(page.get("ocr", {}).get("text") or "") for page in pages
+            )
+        except (TypeError, ValueError):  # pragma: no cover - corrupt local row
+            text_value = ""
+        conn.execute(
+            text("UPDATE documents SET full_text = :text WHERE id = :id"),
+            {"text": text_value, "id": document_id},
+        )
+    conn.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_documents_template_id ON documents (template_id)"
+        )
+    )
+
+    conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS document_audit_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                document_id VARCHAR(36) NOT NULL
+                    REFERENCES documents (id) ON DELETE CASCADE,
+                event_type VARCHAR(32) NOT NULL,
+                template_id VARCHAR(128),
+                template_version VARCHAR(64),
+                schema_version VARCHAR(64),
+                model_version VARCHAR(64),
+                actor VARCHAR(255),
+                payload_json TEXT NOT NULL DEFAULT '{}',
+                created_at VARCHAR(32) NOT NULL
+            )
+            """
+        )
+    )
+    conn.execute(
+        text(
+            """
+            CREATE INDEX IF NOT EXISTS ix_document_audit_events_document_id
+            ON document_audit_events (document_id)
+            """
+        )
+    )
+    conn.execute(
+        text(
+            """
+            CREATE INDEX IF NOT EXISTS ix_document_audit_events_event_type
+            ON document_audit_events (event_type)
+            """
+        )
+    )
+
+    conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS confidence_observations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                document_id VARCHAR(36) REFERENCES documents (id) ON DELETE CASCADE,
+                scope VARCHAR(32) NOT NULL DEFAULT 'document',
+                predicted_label VARCHAR(64),
+                actual_label VARCHAR(64),
+                confidence REAL,
+                needs_review BOOLEAN NOT NULL DEFAULT 0,
+                source VARCHAR(64),
+                created_at VARCHAR(32) NOT NULL
+            )
+            """
+        )
+    )
+    conn.execute(
+        text(
+            """
+            CREATE INDEX IF NOT EXISTS ix_confidence_observations_document_id
+            ON confidence_observations (document_id)
+            """
+        )
+    )
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(
         version=1,
@@ -174,6 +292,15 @@ MIGRATIONS: tuple[Migration, ...] = (
         name="002_expansion_foundations",
         description="Add additive template_versions and model_artifacts metadata tables.",
         apply=_migration_002_expansion_foundations,
+    ),
+    Migration(
+        version=3,
+        name="003_storage_review_v2",
+        description=(
+            "Add document template/full-text columns, audit events and "
+            "confidence observations for #22/#23."
+        ),
+        apply=_migration_003_storage_review_v2,
     ),
 )
 

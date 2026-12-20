@@ -24,8 +24,23 @@ from app.services.extraction.types import (
 from app.services.extraction.validation import validate_financials
 from app.services.ocr.types import BBox
 
-CORRECTION_TARGETS = ("field", "tax_id", "line_item", "category")
+CORRECTION_TARGETS = ("field", "tax_id", "line_item", "category", "table_cell")
 LINE_ITEM_FIELDS = ("description", "quantity", "unit_price", "amount")
+
+
+def _set_cell_value(cell: dict[str, Any], value: str | None) -> None:
+    """Set one dynamic table cell and clear its review flag."""
+
+    if value is None or not str(value).strip():
+        cell.update({"value": None, "raw_value": None, "status": "missing", "confidence": None})
+        flags = [flag for flag in cell.get("flags") or [] if flag != "manual_correction"]
+        cell["flags"] = flags
+        return
+    cleaned = str(value).strip()
+    cell.update({"value": cleaned, "raw_value": cleaned, "status": "ok", "confidence": 1.0})
+    flags = [flag for flag in cell.get("flags") or [] if flag != "manual_correction"]
+    flags.append("manual_correction")
+    cell["flags"] = flags
 
 
 def _to_decimal(value: Any) -> Decimal | None:
@@ -217,18 +232,43 @@ def _review(
         extraction["confidence"] = round(mean(confidences), 4)
 
     required = bool(reasons)
+    # Preserve review metadata owned by other services (medical verification
+    # block, classification enrichment): only managed keys are rewritten.
+    managed_keys = {
+        "required",
+        "reasons",
+        "missing_critical_fields",
+        "low_confidence_fields",
+        "fields_needing_review",
+        "line_items_needing_review",
+        "confidence_threshold",
+        "validation_status",
+    }
+    review = {
+        key: value
+        for key, value in (extraction.get("review") or {}).items()
+        if key not in managed_keys
+    }
+    if isinstance(review.get("medical"), dict):
+        # A stored medical block always keeps human verification mandatory.
+        required = True
+        if "medical_verification_required" not in reasons:
+            reasons.append("medical_verification_required")
+    review.update(
+        {
+            "required": required,
+            "reasons": reasons,
+            "missing_critical_fields": missing_critical,
+            "low_confidence_fields": low_confidence,
+            "fields_needing_review": fields_needing_review,
+            "line_items_needing_review": items_needing_review,
+            "confidence_threshold": confidence_threshold,
+            "validation_status": validation.get("status", "not_applicable"),
+        }
+    )
     extraction["category"] = effective_category
     extraction["review_required"] = required
-    extraction["review"] = {
-        "required": required,
-        "reasons": reasons,
-        "missing_critical_fields": missing_critical,
-        "low_confidence_fields": low_confidence,
-        "fields_needing_review": fields_needing_review,
-        "line_items_needing_review": items_needing_review,
-        "confidence_threshold": confidence_threshold,
-        "validation_status": validation.get("status", "not_applicable"),
-    }
+    extraction["review"] = review
 
 
 def apply_corrections(
@@ -282,6 +322,32 @@ def apply_corrections(
             if item is None:
                 raise ValueError(f"unknown line item {index!r}")
             _apply_line_item_correction(item, target_name, value)
+        elif target_type == "table_cell":
+            table_key, separator, column = str(target_name).partition(":")
+            if not separator:
+                raise ValueError(f"invalid table cell target {target_name!r}")
+            tables = effective.get("tables") or {}
+            table = tables.get(table_key)
+            if table is None:
+                raise ValueError(f"unknown table {table_key!r}")
+            row = next(
+                (
+                    row
+                    for row in table.get("rows") or []
+                    if int(row.get("index", -1)) == int(correction.get("item_index", -1))
+                ),
+                None,
+            )
+            if row is None:
+                raise ValueError(f"unknown table row {correction.get('item_index')!r}")
+            cell = (row.get("cells") or {}).get(column)
+            if cell is None:
+                raise ValueError(f"unknown table column {column!r} in {table_key!r}")
+            _set_cell_value(cell, value)
+            cells = (row.get("cells") or {}).values()
+            if all(item.get("value") for item in cells):
+                row["needs_review"] = False
+                row["confidence"] = 1.0
 
     financial = bool(effective.get("financial"))
     if financial:

@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -63,6 +63,16 @@ class Document(Base):
 
     # Lower-cased text used for simple offline LIKE search.
     search_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+    # v2 storage integration (#22): the template/schema selection used for
+    # processing and the persistent full text of the document. ``full_text``
+    # is additive and backfilled from the stored OCR payload by migration 003,
+    # so documents created before this column remain fully searchable.
+    template_id: Mapped[str | None] = mapped_column(
+        String(128), nullable=True, index=True
+    )
+    template_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    full_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
 
     created_at: Mapped[str] = mapped_column(String(32), nullable=False)
     updated_at: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -208,10 +218,98 @@ class MedicalVerification(Base):
         }
 
 
+class DocumentAuditEvent(Base):
+    """Append-only audit trail entry for one document (#23).
+
+    Records what produced a stored record — template, schema, model and
+    processing versions — and every later correction or review event, so the
+    provenance of an effective extraction can be reconstructed without
+    mutating the originals.
+    """
+
+    __tablename__ = "document_audit_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    document_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("documents.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    template_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    template_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    schema_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    model_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    actor: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+
+    def to_dict(self) -> dict[str, object]:
+        try:
+            payload = json.loads(self.payload_json or "{}")
+        except (TypeError, ValueError):  # pragma: no cover - corrupt local row
+            payload = {}
+        return {
+            "id": self.id,
+            "document_id": self.document_id,
+            "event_type": self.event_type,
+            "template_id": self.template_id,
+            "template_version": self.template_version,
+            "schema_version": self.schema_version,
+            "model_version": self.model_version,
+            "actor": self.actor,
+            "payload": payload,
+            "created_at": self.created_at,
+        }
+
+
+class ConfidenceObservation(Base):
+    """One confidence observation used as calibration/E14 input (#23).
+
+    Observations are written when a document is stored (predicted label and
+    confidence) and when an evaluation run reports the ground truth. Bins and
+    expected-calibration-error inputs are derived from these rows; nothing is
+    invented when no labels exist yet.
+    """
+
+    __tablename__ = "confidence_observations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    document_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("documents.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    scope: Mapped[str] = mapped_column(String(32), nullable=False, default="document")
+    predicted_label: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    actual_label: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    needs_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    source: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "document_id": self.document_id,
+            "scope": self.scope,
+            "predicted_label": self.predicted_label,
+            "actual_label": self.actual_label,
+            "confidence": self.confidence,
+            "needs_review": self.needs_review,
+            "source": self.source,
+            "created_at": self.created_at,
+        }
+
+
 __all__ = [
     "Base",
+    "ConfidenceObservation",
     "Correction",
     "Document",
+    "DocumentAuditEvent",
     "MedicalVerification",
     "ModelArtifact",
     "SchemaMigration",

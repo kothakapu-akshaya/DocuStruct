@@ -100,14 +100,17 @@ engine.
 | --- | --- |
 | `POST /api/processing/medical/verify` | Record a human verification. Body: `scope` (`extraction` or `document`), the `extraction` payload (or `document_id`), `reviewed_by` (required, must name a reviewer) and the list of `acknowledged` uncertain-entry ids. `422` if any uncertain entry is unacknowledged. |
 | `GET /api/processing/medical/verification?scope=&subject_id=` | Read back the record. |
-| `POST /api/processing/medical/finalize` | Finalization gate for a payload: `409 medical_verification_required` until a matching verification exists, `409 medical_verification_stale` if the payload changed. |
+| `POST /api/processing/medical/finalize` | Finalization gate: send an `extraction` payload (stateless) or a `document_id` (persisted document). `409 medical_verification_required` until a matching verification exists, `409 medical_verification_stale` if the payload/document changed. |
 | `GET /api/documents/{id}/export`, `GET /api/documents/export` | Export gate: `409 medical_verification_required` for documents whose stored extraction carries a `medical` block without complete verification. |
 
 Verification records live in the additive `medical_verifications` table
 (created by SQLAlchemy metadata on `init_db`, like the baseline tables) and
 are bound to a SHA-256 fingerprint of the extracted values, so any edit or
-re-extraction invalidates prior verification. Verification can only be created
-through the API above; there is no automatic approval path.
+re-extraction invalidates prior verification. For persisted documents, an
+append-only correction that changes extracted values (field or table cell)
+also deletes the `document`-scope verification record, so export and
+finalization require an explicit re-verification. Verification can only be
+created through the API above; there is no automatic approval path.
 
 ## Tests
 

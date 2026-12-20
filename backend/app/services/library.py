@@ -22,6 +22,7 @@ from app.db import repository
 from app.db.models import Document, utc_now_iso
 from app.services.classification.labels import LABELS
 from app.services.corrections import LINE_ITEM_FIELDS, apply_corrections
+from app.services import medical as medical_service
 from app.services.processing import ProcessingResult
 
 _SAFE_EXTENSION = re.compile(r"^\.[a-z0-9]{1,10}$")
@@ -77,6 +78,7 @@ def _extraction_search_text(extraction: dict[str, Any]) -> list[str]:
         str(extraction.get("category") or ""),
         str(extraction.get("route") or ""),
         str(extraction.get("original_text") or ""),
+        str(extraction.get("full_text") or ""),
     ]
     for name, field in (extraction.get("fields") or {}).items():
         parts.extend([name, str(field.get("value") or ""), str(field.get("raw_value") or "")])
@@ -86,13 +88,27 @@ def _extraction_search_text(extraction: dict[str, Any]) -> list[str]:
         parts.append(str(item.get("description") or ""))
     for item in (extraction.get("generic") or {}).get("key_values") or []:
         parts.extend([str(item.get("key") or ""), str(item.get("value") or "")])
+    for table in (extraction.get("tables") or {}).values():
+        if not isinstance(table, dict):
+            continue
+        parts.extend([str(table.get("key") or ""), str(table.get("label") or "")])
+        for row in table.get("rows") or []:
+            for column, cell in (row.get("cells") or {}).items():
+                parts.extend([str(column), str(cell.get("value") or "")])
+    for entity in extraction.get("entities") or []:
+        parts.extend(
+            [
+                str(entity.get("label") or entity.get("type") or ""),
+                str(entity.get("text") or entity.get("value") or ""),
+            ]
+        )
     return parts
 
 
 def build_search_text(
-    filename: str, ocr: dict[str, Any], extraction: dict[str, Any]
+    filename: str, ocr: dict[str, Any], extraction: dict[str, Any], full_text: str = ""
 ) -> str:
-    parts = [filename, str(ocr.get("text") or "")] + _extraction_search_text(
+    parts = [filename, str(ocr.get("text") or ""), str(full_text)] + _extraction_search_text(
         extraction
     )
     return " ".join(part for part in parts if part).lower()
@@ -118,6 +134,15 @@ def create_document(
     classification = result.classification.to_dict()
     extraction = result.extraction.to_dict()
     now = utc_now_iso()
+    template_id = getattr(result, "template_id", None)
+    full_text = getattr(result, "full_text", "") or str(ocr.get("text") or "")
+    if not full_text:
+        full_text = "\n\n".join(
+            str(page.get("ocr", {}).get("text") or "") for page in ocr.get("pages") or []
+        )
+    financial = bool(extraction.get("financial")) or bool(
+        getattr(result, "financial_template", False)
+    )
 
     document = Document(
         id=document_id,
@@ -129,8 +154,9 @@ def create_document(
         sha256=hashlib.sha256(data).hexdigest(),
         category=extraction.get("category") or classification.get("category") or "general_document",
         category_override=None,
-        route=extraction.get("route") or "",
-        financial=bool(extraction.get("financial")),
+        route=extraction.get("route")
+        or ("template_extraction" if template_id else ""),
+        financial=financial,
         review_required=bool(extraction.get("review_required")),
         validation_status=str(
             (extraction.get("validation") or {}).get("status", "not_applicable")
@@ -146,15 +172,55 @@ def create_document(
                     key: round(value, 2)
                     for key, value in result.stages_ms.items()
                 },
+                "template_id": template_id,
+                "template_version": getattr(result, "template_version", None),
+                "schema_version": getattr(result, "schema_version", None),
+                "model_version": getattr(result, "model_version", None),
+                "ocr_engine": ocr.get("engine"),
+                "handwriting": bool(getattr(result, "handwriting", False)),
             },
             ensure_ascii=False,
         ),
-        search_text=build_search_text(result.filename, ocr, extraction),
+        template_id=template_id,
+        template_version=getattr(result, "template_version", None),
+        full_text=full_text,
+        search_text=build_search_text(result.filename, ocr, extraction, full_text),
         created_at=now,
         updated_at=now,
     )
     try:
         session.add(document)
+        # The child rows reference the document by id, so the parent row must
+        # exist first (SQLite enforces foreign keys immediately).
+        session.flush()
+        # Audit provenance and calibration input for the stored record (#23).
+        repository.add_audit_event(
+            session,
+            document_id=document_id,
+            event_type="processed",
+            template_id=template_id,
+            template_version=getattr(result, "template_version", None),
+            schema_version=getattr(result, "schema_version", None),
+            model_version=getattr(result, "model_version", None),
+            payload={
+                "ocr_engine": ocr.get("engine"),
+                "handwriting": bool(getattr(result, "handwriting", False)),
+                "page_count": result.ocr.page_count,
+                "category": document.category,
+                "review_required": document.review_required,
+            },
+            created_at=now,
+        )
+        repository.add_confidence_observation(
+            session,
+            document_id=document_id,
+            scope="document",
+            predicted_label=document.category,
+            confidence=extraction.get("confidence"),
+            needs_review=document.review_required,
+            source="processing",
+            created_at=now,
+        )
         session.commit()
     except Exception:
         session.rollback()
@@ -204,6 +270,9 @@ def document_summary(document: Document) -> dict[str, Any]:
             or (extraction.get("currency") or {}).get("code"),
         },
         "line_item_count": len(extraction.get("line_items") or []),
+        "table_count": len(extraction.get("tables") or {}),
+        "template_id": document.template_id,
+        "template_version": document.template_version,
         "correction_count": len(document.corrections),
         "created_at": document.created_at,
         "updated_at": document.updated_at,
@@ -222,6 +291,7 @@ def document_detail(document: Document) -> dict[str, Any]:
             "original_extraction": _load_json(document.original_extraction_json),
             "extraction": _load_json(document.current_extraction_json),
             "processing": _load_json(document.processing_json),
+            "full_text": document.full_text or "",
             "corrections": [item.to_dict() for item in document.corrections],
         }
     )
@@ -238,6 +308,7 @@ def export_record(document: Document, *, include_ocr: bool = False) -> dict[str,
             "classification": _load_json(document.classification_json),
             "original_extraction": _load_json(document.original_extraction_json),
             "extraction": _load_json(document.current_extraction_json),
+            "full_text": document.full_text or "",
             "corrections": [item.to_dict() for item in document.corrections],
         }
     )
@@ -265,6 +336,26 @@ def _old_line_item_value(
     return item.get(field) if item else None
 
 
+def _old_cell_value(
+    extraction: dict[str, Any], table_key: str, column: str, index: int
+) -> str | None:
+    table = (extraction.get("tables") or {}).get(table_key)
+    if not isinstance(table, dict):
+        return None
+    row = next(
+        (
+            row
+            for row in table.get("rows") or []
+            if int(row.get("index", -1)) == index
+        ),
+        None,
+    )
+    if row is None:
+        return None
+    cell = (row.get("cells") or {}).get(column)
+    return cell.get("value") if isinstance(cell, dict) else None
+
+
 def apply_correction_request(
     session: Session,
     document: Document,
@@ -274,6 +365,7 @@ def apply_correction_request(
     fields: list[dict[str, Any]],
     line_items: list[dict[str, Any]],
     reason: str | None,
+    table_cells: list[dict[str, Any]] | None = None,
     settings=None,
 ) -> tuple[Document, dict[str, Any]]:
     """Validate and persist a correction batch in one transaction."""
@@ -287,10 +379,11 @@ def apply_correction_request(
         existing = [
             item.to_dict() for item in repository.list_corrections(session, document.id)
         ]
+        table_cells = table_cells or []
 
         if category_provided and category is not None and category not in LABELS:
             raise LibraryError(f"unsupported category {category!r}")
-        if not fields and not line_items and not category_provided:
+        if not fields and not line_items and not table_cells and not category_provided:
             raise LibraryError("no corrections were provided")
 
         prospective: list[dict[str, Any]] = []
@@ -342,6 +435,44 @@ def apply_correction_request(
                     }
                 )
 
+        original_tables = original.get("tables") or {}
+        for correction in table_cells:
+            table_key = str(correction.get("table") or "")
+            column = str(correction.get("column") or "")
+            index = int(correction.get("row", -1))
+            table = original_tables.get(table_key)
+            if not isinstance(table, dict):
+                raise LibraryError(f"unknown table {table_key!r}")
+            row = next(
+                (
+                    row
+                    for row in table.get("rows") or []
+                    if int(row.get("index", -1)) == index
+                ),
+                None,
+            )
+            if row is None:
+                raise LibraryError(f"unknown table row {index} for table {table_key!r}")
+            if column not in (row.get("cells") or {}):
+                raise LibraryError(
+                    f"unknown table column {column!r} for table {table_key!r}"
+                )
+            prospective.append(
+                {
+                    "target_type": "table_cell",
+                    "target_name": f"{table_key}:{column}",
+                    "item_index": index,
+                    "old_value": _old_cell_value(effective, table_key, column, index),
+                    "new_value": correction.get("value"),
+                }
+            )
+
+        value_targets = {
+            item["target_type"]
+            for item in prospective
+            if item["target_type"] != "category"
+        }
+
         candidate = existing + prospective
         new_extraction = apply_corrections(
             original,
@@ -375,6 +506,29 @@ def apply_correction_request(
             document.filename,
             _load_json(document.original_ocr_json),
             new_extraction,
+            document.full_text or "",
+        )
+
+        invalidated_verification = False
+        if value_targets and medical_service.document_requires_verification(document):
+            # A relevant correction changes the extracted values, so the human
+            # sign-off recorded for the previous payload no longer applies.
+            invalidated_verification = repository.delete_medical_verification(
+                session, "document", document.id
+            )
+        repository.add_audit_event(
+            session,
+            document_id=document.id,
+            event_type="correction",
+            template_id=document.template_id,
+            template_version=document.template_version,
+            payload={
+                "targets": sorted(value_targets),
+                "correction_count": len(prospective),
+                "reason": reason,
+                "medical_verification_invalidated": invalidated_verification,
+            },
+            created_at=now,
         )
         session.commit()
         session.refresh(document)
@@ -382,6 +536,114 @@ def apply_correction_request(
     except Exception:
         session.rollback()
         raise
+
+
+def review_reason_codes(document: Document) -> list[str]:
+    """Derive stable reason codes explaining why a record needs review (#23)."""
+
+    extraction = _load_json(document.current_extraction_json)
+    review = extraction.get("review") if isinstance(extraction.get("review"), dict) else {}
+    codes: list[str] = [
+        str(reason) for reason in review.get("reasons") or [] if reason
+    ]
+    threshold = review.get("confidence_threshold")
+    if threshold is None:
+        from app.core.config import get_settings
+
+        threshold = get_settings().extraction_confidence_threshold
+
+    fields = extraction.get("fields") or {}
+    missing_required = [
+        name
+        for name, field in fields.items()
+        if isinstance(field, dict)
+        and field.get("required")
+        and not field.get("value")
+    ]
+    if missing_required:
+        codes.append("missing_required_field")
+    low_confidence = [
+        name
+        for name, field in fields.items()
+        if isinstance(field, dict)
+        and field.get("value")
+        and field.get("confidence") is not None
+        and float(field["confidence"]) < float(threshold)
+    ]
+    if low_confidence:
+        codes.append("low_confidence_field")
+    tables = extraction.get("tables") or {}
+    if any(
+        isinstance(table, dict) and table.get("status") not in (None, "ok")
+        for table in tables.values()
+    ):
+        codes.append("table_status_not_ok")
+    if any(
+        isinstance(table, dict)
+        for table in tables.values()
+    ) and any(
+        row.get("needs_review")
+        for table in tables.values()
+        if isinstance(table, dict)
+        for row in table.get("rows") or []
+    ):
+        codes.append("table_row_needing_review")
+    if document.validation_status in ("mismatch", "insufficient_data"):
+        codes.append(f"validation_{document.validation_status}")
+    if medical_service.document_requires_verification(document):
+        codes.append("medical_verification_required")
+        block = medical_service.document_medical_block(document) or {}
+        if block.get("uncertain_entries"):
+            codes.append("medical_uncertain_entries")
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for code in codes:
+        if code not in seen:
+            seen.add(code)
+            ordered.append(code)
+    return ordered
+
+
+def review_queue_entry(document: Document) -> dict[str, Any]:
+    """One review-queue row: the record plus its reason codes."""
+
+    extraction = _load_json(document.current_extraction_json)
+    codes = review_reason_codes(document)
+    block = medical_service.document_medical_block(document)
+    return {
+        "id": document.id,
+        "filename": document.filename,
+        "category": document.effective_category,
+        "template_id": document.template_id,
+        "template_version": document.template_version,
+        "validation_status": document.validation_status,
+        "review_required": document.review_required,
+        "confidence": extraction.get("confidence"),
+        "reason_codes": codes,
+        "uncertain_entry_count": len(block.get("uncertain_entries") or [])
+        if block
+        else 0,
+        "medical": block is not None,
+        "line_item_count": len(extraction.get("line_items") or []),
+        "table_count": len(extraction.get("tables") or {}),
+        "correction_count": len(document.corrections),
+        "updated_at": document.updated_at,
+    }
+
+
+def list_review_queue(
+    session: Session, *, reason: str | None = None, limit: int = 20, offset: int = 0
+) -> tuple[list[dict[str, Any]], int]:
+    """Return one page of the review queue with reason codes (#23)."""
+
+    candidates = repository.list_review_candidates(session)
+    entries = [
+        review_queue_entry(document)
+        for document in candidates
+        if reason is None or reason in review_reason_codes(document)
+    ]
+    total = len(entries)
+    return entries[offset : offset + limit], total
 
 
 def delete_document(
@@ -412,6 +674,9 @@ __all__ = [
     "document_detail",
     "document_summary",
     "export_record",
+    "list_review_queue",
     "media_type_for",
+    "review_queue_entry",
+    "review_reason_codes",
     "stored_path",
 ]
