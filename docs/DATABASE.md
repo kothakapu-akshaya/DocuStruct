@@ -106,7 +106,7 @@ DocuStruct uses a small additive migration runner for local SQLite (`backend/app
 - Migrations are idempotent and forward-only. Failed migrations are not recorded as applied.
 
 Current expansion-foundation metadata tables (E02 / #11):
-- `template_versions`: versioned template/schema metadata (`template_id`, `version`, `status`, `schema_json`, checksum/timestamps).
+- `template_versions`: versioned template/schema metadata (`template_id`, `version`, `status`, `schema_json`, checksum/timestamps). Managed by the template CRUD API (E06 / #15); see `docs/TEMPLATES.md` for the stored definition format.
 - `model_artifacts`: model/artifact registry metadata (`name`, `version`, `task`, path/hash/config/metrics/source).
 
 ### Migration disabling (controlled recovery)
