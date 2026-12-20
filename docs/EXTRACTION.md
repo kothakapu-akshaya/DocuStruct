@@ -9,7 +9,8 @@ ML contribution in this project remains the document classifier.
 `POST /api/processing/process` accepts one image or scanned PDF (multipart
 field `file`, optional `engine`, `preprocess`, `language`) and returns:
 
-1. the complete original OCR output (lines, tokens, boxes, confidence);
+1. the complete original OCR output (lines, tokens, boxes, confidence) plus
+   per-page ingestion metadata (index, size, DPI/render info, rotation);
 2. the trained classifier prediction, uncertainty and route;
 3. the structured extraction result;
 4. stage timings.
