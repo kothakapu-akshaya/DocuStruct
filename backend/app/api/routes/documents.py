@@ -29,6 +29,7 @@ from app.services import classification as classifier
 from app.services import library
 from app.services.classification.labels import LABELS
 from app.services.export import EXPORT_FORMATS, export_filename, export_records
+from app.services.ingestion import read_upload_bounded
 from app.services.ocr import DocumentError, OcrEngineError
 
 router = APIRouter(tags=["documents"])
@@ -132,8 +133,11 @@ async def upload_document(
             detail=f"engine {engine!r} is not available; choose from {available}",
         )
 
-    data = await file.read()
+    settings = config_module.get_settings()
     try:
+        data = await read_upload_bounded(
+            file, max_bytes=settings.max_upload_bytes
+        )
         result = await run_in_threadpool(
             _process_document,
             data,
@@ -151,7 +155,6 @@ async def upload_document(
     except classifier.ModelUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    settings = config_module.get_settings()
     try:
         document = await run_in_threadpool(
             library.create_document,

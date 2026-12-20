@@ -47,7 +47,8 @@ flowchart LR
 | Entry point | `backend/app/main.py` | FastAPI app, CORS, router mounting, lifespan DB init |
 | Configuration | `backend/app/core/config.py` | `DOCUSTRUCT_` env settings (paths, limits, thresholds) |
 | API | `backend/app/api/` | HTTP validation/orchestration only |
-| OCR/preprocess | `backend/app/services/ocr*`, `preprocess.py`, `quality.py` | Decode, quality assessment, adaptive preprocessing, OCR engines |
+| Ingestion & normalization | `backend/app/services/ingestion/` (facade `documents.py`) | Content-based format detection, bounded chunked upload read, size/page/pixel/total-pixel limits, PDF rendering, EXIF orientation and scale normalization, per-page provenance metadata |
+| OCR/preprocess | `backend/app/services/ocr*`, `preprocess.py`, `quality.py` | Consume normalized pages, quality assessment, adaptive preprocessing, OCR engines |
 | Classification | `backend/app/services/classification/` | Text normalization, feature pipeline, model load/predict, review routing |
 | Extraction | `backend/app/services/extraction/` | Layout reconstruction, field/line-item extraction, Decimal validation |
 | Processing | `backend/app/services/processing.py` | End-to-end OCR→classify→extract orchestration |
@@ -99,11 +100,14 @@ sequenceDiagram
 
 ```text
 upload bytes
-  -> load_document (size/page/pixel limits; PDF render via pypdfium2)
+  -> read_upload_bounded (chunked, max upload bytes)
+  -> load_document / ingestion (content-based type detection; size/page/pixel/
+     total-pixel limits; PDF render via pypdfium2; upright RGB pages normalized
+     to a bounded longest side; per-page size/dpi/render/rotation metadata)
   -> assess_quality (brightness, Otsu contrast, Laplacian sharpness)
   -> preprocess (conditional resize, CLAHE, unsharp mask, deskew)
   -> OcrEngine.recognize (RapidOCR default, Tesseract fallback)
-  -> OcrResult (lines/tokens/bboxes/confidence/normalized text)
+  -> OcrResult (lines/tokens/bboxes/confidence/normalized text + page metadata)
 ```
 
 ## Classification pipeline
@@ -176,7 +180,8 @@ erDiagram
 
 - Binds to localhost by default; no authentication (single-user local MVP).
 - CORS restricted to configured local origins.
-- Upload limits enforced (size/pages/pixels/PDF DPI caps).
+- Upload limits enforced (bounded chunked upload read, size/pages/per-page pixels/total pixels/PDF DPI caps, normalized longest side); corrupt or unsupported input fails safely.
+- Ingestion records per-page provenance (index, size, DPI/render info, rotation, normalization scale) and OCR preserves it in responses without changing existing fields.
 - No cloud APIs; document processing is local.
 - Model artifacts loaded only from configured local directory; manifest/hash validated.
 - Local DB/uploads are stored under ignored `storage/`.
