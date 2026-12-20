@@ -7,7 +7,15 @@ from __future__ import annotations
 
 import io
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageSequence, UnidentifiedImageError
+from PIL import Image, ImageDraw, ImageFont
+
+# Module-level ground truth list (from origin/develop)
+GROUND_TRUTH_LINES = [
+    "ACME SUPPLIES",
+    "Invoice No: INV-2026-0042",
+    "Date: 2026-12-01",
+    "Total: 65.88",
+]
 
 
 def _fonts() -> tuple[ImageFont.FreeTypeFont, ImageFont.FreeTypeFont]:
@@ -23,7 +31,7 @@ def _fonts() -> tuple[ImageFont.FreeTypeFont, ImageFont.FreeTypeFont]:
         return ImageFont.load_default(), ImageFont.load_default()
 
 
-# Ground truth lines for each document type - #14 non-financial regression
+# #14 non-financial regression ground truth constants
 LETTER_GROUND_TRUTH = [
     "January 15, 2026",
     "Attn: Mr. John Doe",
@@ -78,7 +86,7 @@ REPORT_GROUND_TRUTH = [
 ]
 
 
-# #19 handwriting test helpers - from origin/develop
+# #19 handwriting test helpers
 def _handwriting_font(size: int = 84):
     candidates = [
         "/usr/share/fonts/opentype/urw-base35/Z003-MediumItalic.otf",
@@ -133,88 +141,6 @@ def make_mixed_document() -> Image.Image:
 
 
 # Original helpers retained from develop
-def _jpeg_with_orientation(image: Image.Image, orientation: int) -> bytes:
-    exif = Image.Exif()
-    exif[0x0112] = orientation
-    buffer = io.BytesIO()
-    image.save(buffer, format="JPEG", exif=exif)
-    return buffer.getvalue()
-
-
-def _tiff_bytes(images: list[Image.Image]) -> bytes:
-    buffer = io.BytesIO()
-    images[0].save(
-        buffer,
-        format="TIFF",
-        save_all=True,
-        append_images=images[1:],
-    )
-    return buffer.getvalue()
-
-
-def png_bytes(image: Image.Image) -> bytes:
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG")
-    return buffer.getvalue()
-
-
-def ocr_from_lines(
-    lines: list[str],
-    *,
-    confidence: float = 0.96,
-    line_height: int = 40,
-    char_width: int = 12,
-    left: int = 50,
-    top: int = 50,
-):
-    """Build a synthetic OcrResult with deterministic monospace geometry.
-
-    This exercises the layout-aware extractor without running an OCR engine.
-    """
-
-    from app.services.ocr.types import BBox, OcrLine, OcrResult, OcrToken
-
-    result: list[OcrLine] = []
-    for index, text in enumerate(lines):
-        if not text:
-            continue
-        tokens: list[OcrToken] = []
-        cursor = 0
-        for word in text.split():
-            start = text.find(word, cursor)
-            if start < 0:
-                start = cursor
-            cursor = start + len(word)
-            x0 = left + start * char_width
-            tokens.append(
-                OcrToken(
-                    text=word,
-                    confidence=confidence,
-                    bbox=BBox(
-                        x0,
-                        top + index * line_height,
-                        x0 + len(word) * char_width,
-                        top + index * line_height + line_height - 8,
-                    ),
-                )
-            )
-        bbox = BBox(
-            left,
-            top + index * line_height,
-            left + max(1, len(text)) * char_width,
-            top + index * line_height + line_height - 8,
-        )
-        result.append(
-            OcrLine(
-                text=text,
-                confidence=confidence,
-                bbox=bbox,
-                tokens=tuple(tokens),
-            )
-        )
-    return OcrResult(engine="synthetic", lines=result, duration_ms=1.0)
-
-
 def make_receipt_image(dark: bool = False, flat_contrast: bool = False) -> Image.Image:
     """Render a synthetic receipt page."""
 
@@ -260,14 +186,77 @@ def make_invoice_image() -> Image.Image:
     return image
 
 
-def GROUND_TRUTH_LINES() -> list[str]:
-    """Return ground truth lines for financial documents."""
-    return [
-        "ACME SUPPLIES",
-        "Invoice No: INV-2026-0042",
-        "Date: 2026-12-01",
-        "Total: 65.88",
-    ]
+def pdf_bytes(images: list[Image.Image]) -> bytes:
+    """Build a multi-page PDF (one image per page) with reportlab."""
+
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen import canvas
+
+    buffer = io.BytesIO()
+    first = images[0]
+    pdf = canvas.Canvas(buffer, pagesize=first.size)
+    for image in images:
+        pdf.setPageSize(image.size)
+        pdf.drawImage(ImageReader(image), 0, 0, width=image.width, height=image.height)
+        pdf.showPage()
+    pdf.save()
+    return buffer.getvalue()
+
+
+# #14 non-financial regression generator functions
+def make_letter_image() -> Image.Image:
+    """Render a synthetic letter page."""
+    image = Image.new("RGB", (1654, 2339), (255, 255, 255))
+    draw = ImageDraw.Draw(image)
+    regular, bold = _fonts()
+    y = 120
+    for i, line in enumerate(LETTER_GROUND_TRUTH):
+        font = bold if i < 3 else regular  # header lines in bold
+        draw.text((120, y), line, fill=(0, 0, 0), font=font)
+        y += 55 if i < 3 else 38
+    return image
+
+
+def make_certificate_image() -> Image.Image:
+    """Render a synthetic certificate page."""
+    image = Image.new("RGB", (1654, 2339), (255, 255, 255))
+    draw = ImageDraw.Draw(image)
+    regular, bold = _fonts()
+    # Title in large bold
+    draw.text((120, 120), CERTIFICATE_GROUND_TRUTH[0], fill=(0, 0, 0), font=bold)
+    # Body text
+    y = 280
+    for i, line in enumerate(CERTIFICATE_GROUND_TRUTH[1:]):
+        font = bold if i in (2, 5, 7) else regular
+        draw.text((120, y), line, fill=(0, 0, 0), font=font)
+        y += 45
+    return image
+
+
+def make_notice_image() -> Image.Image:
+    """Render a synthetic notice page."""
+    image = Image.new("RGB", (1654, 2339), (255, 255, 255))
+    draw = ImageDraw.Draw(image)
+    regular, bold = _fonts()
+    y = 120
+    for i, line in enumerate(NOTICE_GROUND_TRUTH):
+        font = bold if i == 0 else regular
+        draw.text((120, y), line, fill=(0, 0, 0), font=font)
+        y += 38
+    return image
+
+
+def make_report_image() -> Image.Image:
+    """Render a synthetic report page."""
+    image = Image.new("RGB", (1654, 2339), (255, 255, 255))
+    draw = ImageDraw.Draw(image)
+    regular, bold = _fonts()
+    y = 120
+    for i, line in enumerate(REPORT_GROUND_TRUTH):
+        font = bold if i in (0, 3, 9) else regular
+        draw.text((120, y), line, fill=(0, 0, 0), font=font)
+        y += 42 if i == 3 else 30  # spacing after bullet points
+    return image
 
 
 def png_bytes(image: Image.Image) -> bytes:
@@ -278,7 +267,6 @@ def png_bytes(image: Image.Image) -> bytes:
 
 def pdf_bytes(images: list[Image.Image]) -> bytes:
     """Build a multi-page PDF (one image per page) with reportlab."""
-
     from reportlab.lib.utils import ImageReader
     from reportlab.pdfgen import canvas
 
