@@ -85,3 +85,5 @@ This document describes the actual ML/rule-based methods implemented in the curr
 - Calibration not validated on real scans.
 - OCR noise/layout diversity in real documents can degrade extraction.
 - Generic extraction is heuristic and limited.
+- Handwriting fine-tuning (TrOCR small, `#20` / E11) is an opt-in CPU prototype; synthetic-only CER/WER measurements; no real-world handwriting accuracy claim.
+- MediScript medical template pack (`#21` / E12) uses configurable local schema; uncertain/low-confidence medical entries require mandatory human verification before export/finalization. No medical samples or PHI are committed to the repo.

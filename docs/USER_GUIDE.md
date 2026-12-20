@@ -43,7 +43,7 @@ Open `http://127.0.0.1:5173`.
 
 - In the upload area, choose or drop a supported image or scanned PDF.
 - Leave **Template** on *Automatic / default* to use the normal classification route, or choose an active template such as Financial or MediScript.
-- Choose a recognition engine exposed by the backend. Printed engines are listed individually; Handwritten and Mixed appear only when the backend reports them as available.
+- Choose a recognition engine exposed by the backend. Printed engines are listed individually; Handwritten and Mixed appear only when the backend reports them as available (controlled by `DOCUSTRUCT_ENABLE_HANDWRITING_OCR` feature flag).
 - Click **Process and store**.
 - The app uploads the file to the backend, runs OCR + classification + extraction, stores it locally, and opens the document detail view.
 
@@ -79,6 +79,8 @@ Behavior:
 
 Medical documents show the backend's uncertain entries and require a named reviewer to acknowledge each one before verification/finalization. Export controls remain disabled until verification succeeds. The backend enforces the same gate for direct API export requests; editing a verified medical record invalidates its verification.
 
+This gate is controlled by `DOCUSTRUCT_MEDISCRIPT_MEDICAL=true` feature flag (config default off). When enabled, the `/api/documents/{id}/export` endpoint validates that all uncertain medical entries have been verified.
+
 ## 8. Search and manage documents
 
 In the Library view you can:
@@ -87,7 +89,14 @@ In the Library view you can:
 - Open a document
 - Delete a document
 
-Use **Review queue** to focus on documents flagged for review.
+Use **Review queue** to focus on documents flagged for review (low confidence, missing required fields, validation failures, table flags, medical verification required).
+
+## 9. Export
+
+- Per-document and filtered-library exports: choose CSV/JSON/XLSX/TXT from the compact format selector.
+- Medical exports require valid human verification; failed export responses are shown in the UI.
+
+Exports are downloaded locally. Template-aware exports include schema fields when `DOCUSTRUCT_ENABLE_TEMPLATE_EXTRACTION=true`.
 
 ## 9. Export
 

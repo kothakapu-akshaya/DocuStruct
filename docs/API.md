@@ -35,6 +35,8 @@ Response:
 ```json
 { "engines": ["rapidocr", "tesseract"] }
 ```
+When the handwriting prototype is enabled via `DOCUSTRUCT_ENABLE_HANDWRITING_OCR`,
+the response also lists `handwriting` and `mixed` engines. See [HANDWRITING.md](HANDWRITING.md).
 
 #### `POST /api/ocr`
 Runs OCR (with optional preprocessing) on an image/PDF.
@@ -125,6 +127,9 @@ Form fields: same as `/api/processing/process`, plus:
 
 Response: stored document detail (summary + original/current extraction + OCR +
 corrections + persistent `full_text` + `template_id`/`template_version`).
+Template extraction and handwriting routing are opt-in behind feature flags;
+if the required flag is disabled, the endpoint returns a 422 or falls back to
+the standard MVP pipeline.
 
 #### `GET /api/documents`
 Lists/searches documents (paginated).

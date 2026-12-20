@@ -123,6 +123,12 @@ Storage/review v2 tables and columns (E13/E14 / #22 #23, migration `003_storage_
 - The returned status includes `skipped: true` and pending versions; existing data is not modified.
 - Re-enable migrations to apply/record pending migrations normally (idempotent).
 
+### Feature flags
+
+- `DOCUSTRUCT_ENABLE_TEMPLATE_EXTRACTION=true` enables template-driven extraction via the `/api/documents` endpoint and schema-driven extraction routes. Default `False` preserves MVP behavior.
+- `DOCUSTRUCT_ENABLE_HANDWRITING_OCR=true` enables the handwriting/mixed OCR engine prototype. Default `False` preserves the printed-OCR-only path.
+- `DOCUSTRUCT_ENABLE_TRAINING_WORKFLOWS=true` enables custom training/evaluation job endpoints and artifact registries. Default `False` preserves the offline-only processing path.
+
 ### Migration/rollback notes
 
 - Before upgrading an existing local installation, back up `storage/docustruct.db` and the `storage/` directory (uploads/original files).
