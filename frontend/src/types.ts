@@ -23,6 +23,7 @@ export interface Evidence {
 
 export interface ExtractedField {
   name: string;
+  type?: string;
   value: string | null;
   raw_value?: string | null;
   status: "ok" | "missing" | "uncertain" | "invalid" | string;
@@ -73,6 +74,8 @@ export interface Extraction {
   route: string;
   financial: boolean;
   fields: Record<string, ExtractedField>;
+  tables?: Record<string, DynamicTable>;
+  medical?: MedicalBlock;
   tax_ids: ExtractedField[];
   line_items: LineItem[];
   validation: ValidationReport;
@@ -92,6 +95,42 @@ export interface Extraction {
   };
   original_text?: string;
   page_count?: number;
+}
+
+export interface DynamicTableCell {
+  column: string;
+  value: string | null;
+  raw_value?: string | null;
+  status: string;
+  confidence?: number | null;
+  evidence: Evidence[];
+  flags: string[];
+}
+
+export interface DynamicTableRow {
+  index: number;
+  cells: Record<string, DynamicTableCell>;
+  confidence?: number | null;
+  needs_review: boolean;
+}
+
+export interface DynamicTable {
+  key: string;
+  label: string | null;
+  columns: Array<{ key: string; label?: string | null; type: string; options?: string[] | null }>;
+  rows: DynamicTableRow[];
+  status: string;
+  flags: string[];
+  row_count: number;
+}
+
+export interface MedicalBlock {
+  domain: string;
+  template_id: string;
+  human_verification_required: boolean;
+  finalization: { allowed: boolean; reason?: string };
+  uncertain_entries: Array<{ id: string; kind: string; key: string; index?: number; status: string; reasons: string[] }>;
+  policy: string;
 }
 
 export interface OcrToken {
@@ -192,6 +231,9 @@ export interface DocumentDetail extends DocumentSummary {
   extraction: Extraction;
   processing: { duration_ms?: number; stages_ms?: Record<string, number> };
   corrections: Correction[];
+  full_text?: string;
+  template_id?: string | null;
+  template_version?: string | null;
 }
 
 export interface DocumentListResponse {
@@ -213,5 +255,55 @@ export interface CorrectionRequest {
     unit_price?: string | null;
     amount?: string | null;
   }>;
+  table_cells?: Array<{ table: string; row: number; column: string; value: string | null }>;
   reason?: string | null;
+}
+
+export interface TemplateRecord {
+  template_id: string;
+  version: string;
+  name: string;
+  description?: string | null;
+  task: string;
+  status: "draft" | "active" | "deprecated" | "disabled";
+  schema: {
+    fields: Array<{
+      key: string;
+      label?: string | null;
+      type: string;
+      required?: boolean;
+      group?: string | null;
+      options?: string[] | null;
+      columns?: Array<{ key: string; label?: string | null; type: string; options?: string[] | null }>;
+    }>;
+    rules?: unknown[];
+    meta?: Record<string, unknown> | null;
+  };
+}
+
+export interface ReviewQueueItem {
+  id: string;
+  filename: string;
+  category: string;
+  template_id?: string | null;
+  template_version?: string | null;
+  validation_status: string;
+  review_required: boolean;
+  confidence?: number | null;
+  reason_codes: string[];
+  uncertain_entry_count: number;
+  medical: boolean;
+  line_item_count: number;
+  table_count: number;
+  correction_count: number;
+  updated_at: string;
+}
+
+export interface ReviewQueueResponse {
+  items: ReviewQueueItem[];
+  total: number;
+  limit: number;
+  offset: number;
+  page: number;
+  pages: number;
 }

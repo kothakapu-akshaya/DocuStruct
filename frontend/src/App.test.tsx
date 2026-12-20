@@ -122,10 +122,12 @@ describe("App", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders dashboard, health status, and library records", async () => {
+  it("renders the document library, live health status, and export controls", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes("/api/health")) return jsonResponse({ status: "ok", service: "DocuStruct API", version: "0.1.0" });
+      if (url.includes("/api/ocr/engines")) return jsonResponse({ engines: ["rapidocr", "tesseract"] });
+      if (url.includes("/api/templates")) return jsonResponse({ items: [] });
       if (url.includes("/api/documents?") || url.endsWith("/api/documents")) {
         return jsonResponse({ items: [summary], total: 1, limit: 10, offset: 0, page: 1, pages: 1 });
       }
@@ -138,20 +140,22 @@ describe("App", () => {
     expect(await screen.findByText(/API online/i)).toBeInTheDocument();
     expect(await screen.findByText("invoice.png")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /document library/i })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Export CSV/i })).toHaveAttribute("href", expect.stringContaining("/api/documents/export?format=csv"));
+    expect(screen.getByRole("combobox", { name: /library export format/i })).toHaveValue("csv");
   });
 
   it("shows backend error when health check fails", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes("/api/health")) throw new Error("Failed to fetch");
+      if (url.includes("/api/ocr/engines")) return jsonResponse({ engines: ["rapidocr"] });
+      if (url.includes("/api/templates")) return jsonResponse({ items: [] });
       if (url.includes("/api/documents")) return jsonResponse({ items: [], total: 0, limit: 10, offset: 0, page: 1, pages: 0 });
       throw new Error(`Unexpected fetch: ${url}`);
     });
     vi.stubGlobal("fetch", fetchMock);
 
     render(<App />);
-    expect(await screen.findByText(/API offline/i)).toBeInTheDocument();
+    expect(await screen.findAllByText(/API offline/i)).not.toHaveLength(0);
   });
 
   it("opens a document and saves a correction through the real API shape", async () => {
@@ -165,9 +169,12 @@ describe("App", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes("/api/health")) return jsonResponse({ status: "ok", service: "DocuStruct API", version: "0.1.0" });
+      if (url.includes("/api/ocr/engines")) return jsonResponse({ engines: ["rapidocr"] });
+      if (url.includes("/api/templates")) return jsonResponse({ items: [] });
       if (url.includes("/api/documents?") && !url.includes("/corrections")) {
         return jsonResponse({ items: [summary], total: 1, limit: 10, offset: 0, page: 1, pages: 1 });
       }
+      if (url.endsWith("/api/documents/doc-1/audit")) return jsonResponse({ items: [], total: 0 });
       if (url.endsWith("/api/documents/doc-1") && (!init || init.method === undefined)) return jsonResponse(detail);
       if (url.endsWith("/api/documents/doc-1/corrections") && init?.method === "POST") {
         const body = JSON.parse(String(init.body));
@@ -192,13 +199,15 @@ describe("App", () => {
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/documents/doc-1/corrections"), expect.objectContaining({ method: "POST" })));
     expect(await screen.findByText(/Corrections saved/i)).toBeInTheDocument();
-    expect(await screen.findByText("99.99")).toBeInTheDocument();
+    expect(await screen.findByLabelText(/^total$/i)).toHaveValue("99.99");
   });
 
   it("toggles theme", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes("/api/health")) return jsonResponse({ status: "ok", service: "DocuStruct API", version: "0.1.0" });
+      if (url.includes("/api/ocr/engines")) return jsonResponse({ engines: ["rapidocr"] });
+      if (url.includes("/api/templates")) return jsonResponse({ items: [] });
       if (url.includes("/api/documents")) return jsonResponse({ items: [], total: 0, limit: 10, offset: 0, page: 1, pages: 0 });
       throw new Error(`Unexpected fetch: ${url}`);
     });
@@ -207,5 +216,132 @@ describe("App", () => {
     const toggle = await screen.findByRole("button", { name: /toggle color theme/i });
     fireEvent.click(toggle);
     expect(document.documentElement.dataset.theme).toBeTruthy();
+  });
+
+  it("shows dashboard counts returned by the document and review APIs", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/health")) return jsonResponse({ status: "ok", service: "DocuStruct API", version: "0.1.0" });
+      if (url.includes("/api/ocr/engines")) return jsonResponse({ engines: ["rapidocr"] });
+      if (url.includes("/api/templates")) return jsonResponse({ items: [] });
+      if (url.includes("/api/documents/review")) return jsonResponse({ items: [], total: 2, limit: 1, offset: 0, page: 1, pages: 2 });
+      if (url.includes("financial=true")) return jsonResponse({ items: [], total: 1, limit: 1, offset: 0, page: 1, pages: 1 });
+      if (url.includes("/api/documents")) return jsonResponse({ items: [], total: 4, limit: 1, offset: 0, page: 1, pages: 4 });
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: /overview/i }));
+    expect(await screen.findByText("4")).toBeInTheDocument();
+    expect(screen.getByText("2")).toBeInTheDocument();
+    expect(screen.getByText("1")).toBeInTheDocument();
+  });
+
+  it("submits table-cell corrections to the dynamic correction endpoint", async () => {
+    const tableDetail = JSON.parse(JSON.stringify(detail));
+    tableDetail.extraction.tables = {
+      medicines: {
+        key: "medicines",
+        label: "Medicines",
+        status: "ok",
+        row_count: 1,
+        flags: [],
+        columns: [{ key: "medicine", label: "Medicine", type: "text" }],
+        rows: [{ index: 0, confidence: 0.8, needs_review: false, cells: { medicine: { column: "medicine", value: "Sample A", status: "ok", evidence: [], flags: [] } } }],
+      },
+    };
+    tableDetail.original_extraction = JSON.parse(JSON.stringify(tableDetail.extraction));
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/health")) return jsonResponse({ status: "ok", service: "DocuStruct API", version: "0.1.0" });
+      if (url.includes("/api/ocr/engines")) return jsonResponse({ engines: ["rapidocr"] });
+      if (url.includes("/api/templates")) return jsonResponse({ items: [] });
+      if (url.includes("/api/documents?")) return jsonResponse({ items: [summary], total: 1, limit: 10, offset: 0, page: 1, pages: 1 });
+      if (url.endsWith("/api/documents/doc-1/audit")) return jsonResponse({ items: [], total: 0 });
+      if (url.endsWith("/api/documents/doc-1") && (!init || !init.method)) return jsonResponse(tableDetail);
+      if (url.endsWith("/api/documents/doc-1/corrections")) {
+        expect(JSON.parse(String(init?.body)).table_cells).toEqual([{ table: "medicines", row: 0, column: "medicine", value: "Sample B" }]);
+        const updated = JSON.parse(JSON.stringify(tableDetail));
+        updated.extraction.tables.medicines.rows[0].cells.medicine.value = "Sample B";
+        return jsonResponse(updated);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<App />);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Open" }))[0]);
+    fireEvent.click(await screen.findByRole("tab", { name: "Tables" }));
+    fireEvent.change(await screen.findByLabelText("medicines row 1 Medicine"), { target: { value: "Sample B" } });
+    fireEvent.click(screen.getByRole("button", { name: /save corrections/i }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/documents/doc-1/corrections"),
+      expect.objectContaining({ method: "POST" }),
+    ));
+  });
+
+  it("keeps medical export disabled until explicit verification and finalization", async () => {
+    const medicalDetail = JSON.parse(JSON.stringify(detail));
+    medicalDetail.extraction.medical = {
+      domain: "medical",
+      template_id: "built_in.mediscript",
+      human_verification_required: true,
+      finalization: { allowed: false, reason: "human_verification_required" },
+      policy: "Human review required.",
+      uncertain_entries: [{ id: "field:diagnosis", kind: "field", key: "diagnosis", status: "missing", reasons: ["status_missing"] }],
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/health")) return jsonResponse({ status: "ok", service: "DocuStruct API", version: "0.1.0" });
+      if (url.includes("/api/ocr/engines")) return jsonResponse({ engines: ["rapidocr"] });
+      if (url.includes("/api/templates")) return jsonResponse({ items: [] });
+      if (url.includes("/api/documents?")) return jsonResponse({ items: [summary], total: 1, limit: 10, offset: 0, page: 1, pages: 1 });
+      if (url.endsWith("/api/documents/doc-1/audit")) return jsonResponse({ items: [], total: 0 });
+      if (url.includes("/api/processing/medical/verification")) return jsonResponse({ verified: false, record: null });
+      if (url.endsWith("/api/documents/doc-1") && (!init || !init.method)) return jsonResponse(medicalDetail);
+      if (url.endsWith("/api/processing/medical/verify")) {
+        expect(JSON.parse(String(init?.body))).toMatchObject({ scope: "document", document_id: "doc-1", reviewed_by: "Reviewer", acknowledged: ["field:diagnosis"] });
+        return jsonResponse({ verified: true, record: {} });
+      }
+      if (url.endsWith("/api/processing/medical/finalize")) return jsonResponse({ finalized: true, export_allowed: true });
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<App />);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Open" }))[0]);
+    const exportButton = await screen.findByRole("button", { name: "Export" });
+    expect(exportButton).toBeDisabled();
+    fireEvent.click(await screen.findByRole("tab", { name: /review & history/i }));
+    fireEvent.change(screen.getByLabelText(/human reviewer/i), { target: { value: "Reviewer" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /field:diagnosis/i }));
+    fireEvent.click(screen.getByRole("button", { name: /verify and finalize/i }));
+    expect(await screen.findByText(/medical verification recorded/i)).toBeInTheDocument();
+    await waitFor(() => expect(exportButton).toBeEnabled());
+  });
+
+  it("loads template schemas from the versioned template detail endpoint", async () => {
+    const template = {
+      template_id: "sample.schema",
+      version: "2",
+      name: "Sample schema",
+      description: "Synthetic schema",
+      task: "extraction",
+      status: "active" as const,
+      schema: { fields: [{ key: "title", label: "Title", type: "text" }], rules: [], meta: {} },
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/health")) return jsonResponse({ status: "ok", service: "DocuStruct API", version: "0.1.0" });
+      if (url.includes("/api/ocr/engines")) return jsonResponse({ engines: ["rapidocr"] });
+      if (url === "/api/templates") return jsonResponse({ items: [{ ...template, schema: undefined }] });
+      if (url === "/api/templates/sample.schema") return jsonResponse(template);
+      if (url.includes("/api/documents")) return jsonResponse({ items: [], total: 0, limit: 10, offset: 0, page: 1, pages: 0 });
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<App />);
+    expect(await screen.findByRole("option", { name: /Sample schema · v2/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /templates/i }));
+    expect(await screen.findByText(/1 fields · 0 tables/i)).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Sample schema" })).toBeInTheDocument();
   });
 });

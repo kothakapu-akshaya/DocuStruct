@@ -1,6 +1,6 @@
 # User Guide
 
-This guide describes the current local MVP workflow.
+This guide describes the local DocuStruct workflow and the redesigned frontend.
 
 ## 1. Start the application
 
@@ -25,14 +25,25 @@ npm run dev -- --host 127.0.0.1 --port 5173
 
 Open `http://127.0.0.1:5173`.
 
-## 2. Check system status
+## 2. Navigate the workspace
+
+- **Overview** reports document, review-queue, financial-document and template counts queried from the local API.
+- **Documents** provides search, category/validation/file-type/template/date/structured-field filters, sorting, pagination, and filtered exports.
+- **Review queue** uses the backend review endpoint and shows the reason codes that require attention.
+- **Templates** lists versioned schemas, creates drafts, appends versions, and changes custom-template status. Built-in templates can be versioned but are not disabled by the UI.
+- **Workspace** opens the selected record for evidence-backed review.
+- Collapse the sidebar on desktop; the navigation adapts to narrow screens. The theme toggle supports light and dark palettes.
+
+## 3. Check system status
 
 - The top bar shows API health (`API online` when backend is reachable).
 - Use the theme toggle for light/dark mode.
 
-## 3. Upload a document
+## 4. Upload a document
 
-- In the **Upload document** panel, choose a JPG/PNG image or scanned PDF.
+- In the upload area, choose or drop a supported image or scanned PDF.
+- Leave **Template** on *Automatic / default* to use the normal classification route, or choose an active template such as Financial or MediScript.
+- Choose a recognition engine exposed by the backend. Printed engines are listed individually; Handwritten and Mixed appear only when the backend reports them as available.
 - Click **Process and store**.
 - The app uploads the file to the backend, runs OCR + classification + extraction, stores it locally, and opens the document detail view.
 
@@ -40,20 +51,21 @@ Notes:
 - Single-document upload only.
 - Large/invalid files are rejected with an error message.
 
-## 4. Review extraction (side-by-side)
+Template extraction is opt-in on the backend (`DOCUSTRUCT_ENABLE_TEMPLATE_EXTRACTION=true`). The UI surfaces the backend error when it is disabled; it does not switch pipelines silently.
+
+## 5. Review extraction (side-by-side)
 
 The document view shows:
 - **Original document** preview (image preview; PDF file preview/link)
-- **OCR text** panel
-- **Structured extraction** editor (fields + line items)
-- **Validation** checks and review reasons
-- **Correction history**
+- Tabs for full text, dynamic fields, tables, and review/history.
+- **Structured extraction** editor with confidence and status indicators.
+- **Validation** checks, review reasons, append-only corrections, and audit events.
 
 Use **Show evidence** on fields/line items to highlight the source bbox (image overlay when available). PDF overlay is metadata-only.
 
-## 5. Edit and save corrections
+## 6. Edit and save corrections
 
-- Edit field values and/or line items.
+- Edit template-defined fields, existing dynamic table cells, and existing financial line items.
 - Optionally set category override and a correction reason.
 - Click **Save corrections**.
 
@@ -61,8 +73,13 @@ Behavior:
 - Corrections are saved as append-only history.
 - Original OCR/extraction are preserved.
 - Financial totals/validation are rechecked after correction.
+- Table/line-item row insertion and deletion are unavailable because the current correction API only accepts changes to existing cells/rows.
 
-## 6. Search and manage documents
+## 7. Medical verification
+
+Medical documents show the backend's uncertain entries and require a named reviewer to acknowledge each one before verification/finalization. Export controls remain disabled until verification succeeds. The backend enforces the same gate for direct API export requests; editing a verified medical record invalidates its verification.
+
+## 8. Search and manage documents
 
 In the Library view you can:
 - Search by text
@@ -72,14 +89,14 @@ In the Library view you can:
 
 Use **Review queue** to focus on documents flagged for review.
 
-## 7. Export
+## 9. Export
 
-- Per-document export: JSON/CSV/XLSX/TXT buttons in document view.
-- Library export: export current filtered list as CSV/JSON/XLSX/TXT.
+- Per-document and filtered-library exports: choose CSV/JSON/XLSX/TXT from the compact format selector.
+- Medical exports require valid human verification; failed export responses are shown in the UI.
 
 Exports are downloaded locally.
 
-## 8. Troubleshooting
+## 10. Troubleshooting
 
 - **API unreachable**: ensure backend is running on `127.0.0.1:8000`.
 - **Model unavailable (503)**: train/install classifier model into `model-cache/classification/`.
@@ -87,8 +104,14 @@ Exports are downloaded locally.
 - **Upload rejected (413/422)**: check file type/size/page limits.
 - **No bbox overlay on PDF**: expected in current MVP (metadata shown).
 
-## 9. Privacy/safety notes
+## 11. Privacy/safety notes
 
 - Local-only app; no cloud upload.
 - Files and DB are stored under local `storage/`.
 - Do not use untrusted model artifacts.
+
+## Current UI/API limitations
+
+- The backend does not currently expose a training/evaluation dashboard or a settings API; no placeholder controls are shown for those features.
+- Dynamic table cells are editable, but row insertion/deletion is not exposed by the correction API.
+- PDF evidence locations are displayed as metadata; image documents support bbox overlays.
