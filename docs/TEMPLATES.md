@@ -156,6 +156,12 @@ path (`service.ensure_builtin_templates`, idempotent, called by the API):
   (`merchant`, `customer`, `document_id`, `document_date`, `tax_id`,
   `subtotal`, `discount`, `tax`, `adjustments`, `total`, `currency` and a
   `line_items` table with `description/quantity/unit_price/amount`).
+- `built_in.mediscript` — MediScript-style medical note (encounter date/time,
+  patient reference, BP/pulse/RBS/weight/height, last food/time, doctor name,
+  diagnosis, tests and a repeating medicine table). Medical templates carry
+  `meta.domain = "medical"` and are subject to the mandatory human
+  verification gate before finalization/export; see
+  `docs/MEDISCRIPT_TEMPLATE.md`.
 
 The `built_in.` prefix is reserved: user-created ids with that prefix are
 rejected (`409`). Built-ins can be read and versioned like any template;
