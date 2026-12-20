@@ -6,7 +6,9 @@ This document describes the actual ML/rule-based methods implemented in the curr
 
 | Component | Type |
 |---|---|
-| OCR (RapidOCR / Tesseract) | Pretrained OCR engines / runtime models |
+| OCR (RapidOCR / Tesseract) | Pretrained printed OCR engines / runtime models |
+| Handwriting OCR (TrOCR small, optional) | Pretrained line-recognition model (not custom-trained) |
+| Mixed printed/handwritten routing | Deterministic line segmentation + confidence thresholds + pretrained engines |
 | Image preprocessing | Deterministic CV rules (OpenCV/Pillow/NumPy) |
 | Document classification | **Custom-trained ML** (scikit-learn) |
 | Field/line-item extraction | Deterministic layout/rule-based + heuristics |

@@ -79,6 +79,16 @@ class Settings(BaseSettings):
     enable_handwriting_ocr: bool = False
     enable_training_workflows: bool = False
 
+    # Optional handwriting OCR adapter (E10 / #19). Offline CPU only; weights
+    # live in the ignored local model cache and are not committed.
+    handwriting_model_dir: str = str(
+        _PROJECT_ROOT / "model-cache" / "handwriting" / "trocr-small-handwritten"
+    )
+    handwriting_confidence_threshold: float = 0.65
+    handwriting_printed_confidence_threshold: float = 0.80
+    handwriting_max_new_tokens: int = 64
+    handwriting_max_lines: int = 100
+
     allowed_origins: list[str] = Field(
         default_factory=lambda: [
             "http://127.0.0.1:5173",

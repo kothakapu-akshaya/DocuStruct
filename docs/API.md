@@ -45,7 +45,7 @@ Form fields:
 - `preprocess` (optional, default `true`)
 - `language` (optional, default `en`)
 
-Returns OCR result with pages/lines/tokens, bboxes, confidences, quality/preprocess metadata, and per-page ingestion metadata.
+Returns OCR result with pages/lines/tokens, bboxes, confidences, quality/preprocess metadata, and per-page ingestion metadata. When the optional handwriting prototype is enabled, `handwriting` and `mixed` are also listed and each line adds `source_type` (`printed`/`handwritten`), `needs_review`, and `review_reasons`; results add `source_types`, `needs_review`, and `review_reasons`. See [HANDWRITING.md](HANDWRITING.md).
 
 Top-level `ingestion` records document provenance (`source_type`, `format`, `file_size`, `page_count`, `total_pixels`, enforced `limits`, and per-page metadata). Each `pages[]` entry includes `metadata` with `index`, `source_type`, `format`, `width`/`height`, original size, `dpi`, PDF `render` info (`dpi`/`scale`), rotation applied, and normalization scale.
 
