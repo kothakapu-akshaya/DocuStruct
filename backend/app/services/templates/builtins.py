@@ -149,6 +149,189 @@ FINANCIAL_TEMPLATE: dict[str, Any] = {
     },
 }
 
-BUILTIN_TEMPLATES: tuple[dict[str, Any], ...] = (FINANCIAL_TEMPLATE,)
+MEDISCRIPT_TEMPLATE: dict[str, Any] = {
+    "template_id": "built_in.mediscript",
+    "name": "MediScript medical consultation note",
+    "description": (
+        "Configurable MediScript-style medical note template: encounter date/"
+        "time and patient reference, vitals (BP, pulse, RBS, weight, height), "
+        "last food/time, doctor name, diagnosis, requested tests and a "
+        "repeating medicine table (serial, medicine, days, morning, afternoon, "
+        "night, quantity). Medical values are never guessed: unparsable or "
+        "missing entries are flagged for mandatory human verification."
+    ),
+    "task": "extraction",
+    "definition": {
+        "fields": [
+            {
+                "key": "date",
+                "label": "Encounter date",
+                "type": "date",
+                "required": True,
+                "group": "header",
+            },
+            {
+                "key": "time",
+                "label": "Encounter time",
+                "type": "text",
+                "group": "header",
+                "help": "24-hour or am/pm clock time, for example 09:30.",
+                "rules": {"pattern": r"^\d{1,2}:\d{2}(\s?[AaPp][Mm])?$"},
+            },
+            {
+                "key": "patient_ref",
+                "label": "Patient reference",
+                "type": "text",
+                "required": True,
+                "group": "header",
+                "help": "Local synthetic patient reference/ID only; never real PHI.",
+                "rules": {"max_length": 64},
+            },
+            {
+                "key": "bp",
+                "label": "Blood pressure",
+                "type": "text",
+                "group": "vitals",
+                "help": "Systolic/diastolic in mmHg, for example 120/80.",
+                "rules": {"pattern": r"^\d{2,3}\s?/\s?\d{2,3}$"},
+            },
+            {
+                "key": "pulse",
+                "label": "Pulse (bpm)",
+                "type": "number",
+                "group": "vitals",
+                "rules": {"min": 20, "max": 300},
+            },
+            {
+                "key": "rbs",
+                "label": "RBS",
+                "type": "number",
+                "group": "vitals",
+                "help": "Random blood sugar in mg/dL.",
+                "rules": {"min": 0, "max": 2000},
+            },
+            {
+                "key": "weight",
+                "label": "Weight (kg)",
+                "type": "number",
+                "group": "vitals",
+                "rules": {"min": 0, "max": 700},
+            },
+            {
+                "key": "height",
+                "label": "Height (cm)",
+                "type": "number",
+                "group": "vitals",
+                "rules": {"min": 0, "max": 260},
+            },
+            {
+                "key": "last_food",
+                "label": "Last food",
+                "type": "text",
+                "group": "history",
+                "rules": {"max_length": 255},
+            },
+            {
+                "key": "last_food_time",
+                "label": "Last food time",
+                "type": "text",
+                "group": "history",
+                "rules": {"pattern": r"^\d{1,2}:\d{2}(\s?[AaPp][Mm])?$"},
+            },
+            {
+                "key": "doctor_name",
+                "label": "Doctor name",
+                "type": "text",
+                "group": "provider",
+                "rules": {"max_length": 255},
+            },
+            {
+                "key": "diagnosis",
+                "label": "Diagnosis",
+                "type": "text",
+                "required": True,
+                "group": "assessment",
+                "rules": {"max_length": 1000},
+            },
+            {
+                "key": "tests",
+                "label": "Requested tests",
+                "type": "text",
+                "group": "assessment",
+                "rules": {"max_length": 1000},
+            },
+            {
+                "key": "medicines",
+                "label": "Medicine table",
+                "type": "table",
+                "required": False,
+                "group": "tables",
+                "min_rows": 0,
+                "max_rows": 100,
+                "columns": [
+                    {
+                        "key": "serial",
+                        "label": "Serial",
+                        "type": "number",
+                        "required": True,
+                        "rules": {"min": 1},
+                    },
+                    {
+                        "key": "medicine",
+                        "label": "Medicine",
+                        "type": "text",
+                        "required": True,
+                        "rules": {"max_length": 255},
+                    },
+                    {
+                        "key": "days",
+                        "label": "Days",
+                        "type": "number",
+                        "rules": {"min": 0, "max": 365},
+                    },
+                    {
+                        "key": "morning",
+                        "label": "Morning",
+                        "type": "select",
+                        "options": ["0", "1", "2", "3"],
+                        "help": "Dose count in the morning; 0 means no morning dose.",
+                    },
+                    {
+                        "key": "afternoon",
+                        "label": "Afternoon",
+                        "type": "select",
+                        "options": ["0", "1", "2", "3"],
+                        "help": "Dose count in the afternoon; 0 means no afternoon dose.",
+                    },
+                    {
+                        "key": "night",
+                        "label": "Night",
+                        "type": "select",
+                        "options": ["0", "1", "2", "3"],
+                        "help": "Dose count at night; 0 means no night dose.",
+                    },
+                    {
+                        "key": "quantity",
+                        "label": "Quantity",
+                        "type": "text",
+                        "rules": {"max_length": 64},
+                    },
+                ],
+            },
+        ],
+        "rules": [],
+        "meta": {
+            "locale": "en",
+            "source": "built_in",
+            "domain": "medical",
+            "layout": "mediscript",
+        },
+    },
+}
 
-__all__ = ["BUILTIN_TEMPLATES", "FINANCIAL_TEMPLATE"]
+BUILTIN_TEMPLATES: tuple[dict[str, Any], ...] = (
+    FINANCIAL_TEMPLATE,
+    MEDISCRIPT_TEMPLATE,
+)
+
+__all__ = ["BUILTIN_TEMPLATES", "FINANCIAL_TEMPLATE", "MEDISCRIPT_TEMPLATE"]
