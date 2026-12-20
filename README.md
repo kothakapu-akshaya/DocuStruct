@@ -17,6 +17,7 @@ DocuStruct is a local, CPU-only, single-user web application that turns uploaded
 - Upload and process a document (image or scanned PDF).
 - Image quality assessment + adaptive preprocessing (resize/CLAHE/unsharp/deskew as needed).
 - OCR with engine abstraction: **RapidOCR** (default/primary on this host) and **Tesseract** (baseline/fallback).
+- Optional offline CPU **handwriting/mixed OCR prototype** (pretrained TrOCR small, opt-in, disabled by default): [docs/HANDWRITING.md](docs/HANDWRITING.md).
 - Custom-trained scikit-learn classifier (`invoice`, `bill`, `receipt`, `general_document`) with uncertainty/review routing.
 - Layout-aware financial extraction (fields + line items) with evidence bboxes, confidence, and Decimal validation.
 - Generic extraction fallback for non-financial/general documents.
@@ -186,7 +187,7 @@ npm run build
 - PDF evidence overlay is metadata-only in UI (image bbox overlay supported).
 - Search is SQLite LIKE (no FTS/ranking).
 - No authentication, no multi-user support, no batch upload.
-- No handwriting/non-English support.
+- Handwriting support is an optional English line-level prototype with synthetic-only measurements and a licensing caveat; no real-world handwriting accuracy claim and no non-English support.
 - Correction API covers exposed field/line-item/category edits; not every possible schema field has a dedicated endpoint.
 - Local storage is unencrypted (single-user local MVP).
 

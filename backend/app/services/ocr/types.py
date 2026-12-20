@@ -67,12 +67,15 @@ class OcrToken:
 
 @dataclass(frozen=True)
 class OcrLine:
-    """A recognised text line."""
+    """A recognised text line with optional source-type and review metadata."""
 
     text: str
     confidence: float | None
     bbox: BBox
     tokens: tuple[OcrToken, ...] = field(default_factory=tuple)
+    source_type: str = "printed"
+    needs_review: bool = False
+    review_reasons: tuple[str, ...] = field(default_factory=tuple)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -82,6 +85,9 @@ class OcrLine:
             ),
             "bbox": self.bbox.to_dict(),
             "tokens": [token.to_dict() for token in self.tokens],
+            "source_type": self.source_type,
+            "needs_review": self.needs_review,
+            "review_reasons": list(self.review_reasons),
         }
 
 
@@ -119,6 +125,28 @@ class OcrResult:
             return 0.0
         return round(sum(1 for v in values if v < threshold) / len(values), 4)
 
+    @property
+    def source_types(self) -> dict[str, int]:
+        """Count recognised lines by source type (printed/handwritten)."""
+
+        counts: dict[str, int] = {}
+        for line in self.lines:
+            counts[line.source_type] = counts.get(line.source_type, 0) + 1
+        return counts
+
+    @property
+    def needs_review(self) -> bool:
+        return any(line.needs_review for line in self.lines)
+
+    @property
+    def review_reasons(self) -> list[str]:
+        reasons: list[str] = []
+        for line in self.lines:
+            for reason in line.review_reasons:
+                if reason not in reasons:
+                    reasons.append(reason)
+        return reasons
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "engine": self.engine,
@@ -127,5 +155,8 @@ class OcrResult:
             "text": self.text,
             "normalized_text": self.normalized_text,
             "mean_confidence": self.mean_confidence,
+            "source_types": self.source_types,
+            "needs_review": self.needs_review,
+            "review_reasons": self.review_reasons,
             "lines": [line.to_dict() for line in self.lines],
         }

@@ -1,0 +1,11 @@
+# Optional handwriting OCR dependencies (E10 / #19).
+# Install on top of requirements-dev.txt with the CPU PyTorch index:
+#   pip install -r requirements-handwriting.txt \
+#       --extra-index-url https://download.pytorch.org/whl/cpu
+# Model weights are not committed; prefetch them with
+#   python scripts/prefetch_handwriting_model.py
+-r requirements.txt
+torch==2.11.0+cpu
+transformers==4.57.6
+sentencepiece==0.2.2
+safetensors==0.8.0
