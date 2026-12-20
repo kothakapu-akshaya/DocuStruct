@@ -240,6 +240,7 @@ def test_migration_failure_does_not_record_version(tmp_path: Path) -> None:
     )
 
     original = migrations.MIGRATIONS
+    original_latest = migrations.LATEST_SCHEMA_VERSION
     try:
         # Apply real migrations first, then inject a broken pending migration.
         init_db(db_url)
@@ -260,7 +261,162 @@ def test_migration_failure_does_not_record_version(tmp_path: Path) -> None:
         assert row == 0
     finally:
         migrations.MIGRATIONS = original
-        migrations.LATEST_SCHEMA_VERSION = original[-1].version
+        migrations.LATEST_SCHEMA_VERSION = original_latest
+        reset_db_state()
+
+
+def test_partial_migration_changes_roll_back_and_retry_succeeds(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy.db"
+    _create_legacy_db(db_path)
+    db_url = f"sqlite:///{db_path}"
+    reset_db_state()
+
+    def partial_then_fail(conn) -> None:
+        conn.execute(
+            text(
+                """
+                CREATE TABLE temp_partial_migration (
+                    id INTEGER PRIMARY KEY,
+                    note TEXT
+                )
+                """
+            )
+        )
+        conn.execute(
+            text("INSERT INTO temp_partial_migration (id, note) VALUES (1, 'partial')")
+        )
+        conn.execute(text("ALTER TABLE documents ADD COLUMN temp_new_column TEXT"))
+        raise RuntimeError("boom after partial changes")
+
+    bad = migrations.Migration(
+        version=99,
+        name="999_partial_then_fail",
+        description="Intentional failure after partial schema/data changes",
+        apply=partial_then_fail,
+    )
+
+    original = migrations.MIGRATIONS
+    original_latest = migrations.LATEST_SCHEMA_VERSION
+    try:
+        init_db(db_url)
+        migrations.MIGRATIONS = original + (bad,)
+        migrations.LATEST_SCHEMA_VERSION = bad.version
+        engine = get_engine(db_url)
+
+        with pytest.raises(RuntimeError, match="boom after partial changes"):
+            apply_migrations(engine)
+
+        # Failed migration is not recorded and partial schema/data changes rolled back.
+        status = get_migration_status(get_engine(db_url))
+        assert 99 not in status["applied_versions"]
+        assert status["current_version"] == 2
+        with engine.begin() as conn:
+            tables = {
+                row[0]
+                for row in conn.execute(
+                    text("SELECT name FROM sqlite_master WHERE type='table'")
+                ).fetchall()
+            }
+            columns = {
+                row[1]
+                for row in conn.execute(text("PRAGMA table_info(documents)")).fetchall()
+            }
+            doc_count = conn.execute(text("SELECT COUNT(*) FROM documents")).scalar_one()
+            correction_count = conn.execute(
+                text("SELECT COUNT(*) FROM corrections")
+            ).scalar_one()
+        assert "temp_partial_migration" not in tables
+        assert "temp_new_column" not in columns
+        assert doc_count == 1
+        assert correction_count == 1
+
+        # Safe retry: same version can be retried after the failure is fixed.
+        fixed = migrations.Migration(
+            version=99,
+            name="999_partial_then_fail",
+            description="Fixed migration after rollback",
+            apply=lambda conn: conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS recovered_after_retry (id INTEGER PRIMARY KEY)"
+                )
+            ),
+        )
+        migrations.MIGRATIONS = original + (fixed,)
+        migrations.LATEST_SCHEMA_VERSION = fixed.version
+        retry = apply_migrations(get_engine(db_url))
+        assert retry["current_version"] == 99
+        assert retry["applied_now"] == [99]
+
+        with get_engine(db_url).begin() as conn:
+            tables = {
+                row[0]
+                for row in conn.execute(
+                    text("SELECT name FROM sqlite_master WHERE type='table'")
+                ).fetchall()
+            }
+        assert "recovered_after_retry" in tables
+        assert "temp_partial_migration" not in tables
+
+        with get_engine(db_url).begin() as conn:
+            docs = conn.execute(
+                text("SELECT id, filename FROM documents ORDER BY id")
+            ).fetchall()
+            corrections = conn.execute(
+                text(
+                    "SELECT document_id, target_type, target_name, old_value, new_value "
+                    "FROM corrections ORDER BY id"
+                )
+            ).fetchall()
+        assert [tuple(row) for row in docs] == [("doc-1", "legacy-invoice.png")]
+        assert [tuple(row) for row in corrections] == [
+            ("doc-1", "field", "total", "40.70", "41.70")
+        ]
+    finally:
+        migrations.MIGRATIONS = original
+        migrations.LATEST_SCHEMA_VERSION = original_latest
+        reset_db_state()
+
+
+def test_migration_disabling_behaves_as_documented(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = tmp_path / "legacy.db"
+    _create_legacy_db(db_path)
+    db_url = f"sqlite:///{db_path}"
+
+    settings = config_module.Settings(schema_migrations_enabled=False)
+    monkeypatch.setattr(config_module, "get_settings", lambda: settings)
+    reset_db_state()
+    try:
+        result = init_db(db_url)
+        assert result["skipped"] is True
+        assert result["current_version"] == 0
+        assert result["latest_version"] == LATEST_SCHEMA_VERSION
+        assert result["pending"] == [1, 2]
+
+        engine = get_engine(db_url)
+        with engine.begin() as conn:
+            tables = {
+                row[0]
+                for row in conn.execute(
+                    text("SELECT name FROM sqlite_master WHERE type='table'")
+                ).fetchall()
+            }
+            migration_rows = conn.execute(
+                text("SELECT COUNT(*) FROM schema_migrations")
+            ).scalar_one()
+            doc_count = conn.execute(text("SELECT COUNT(*) FROM documents")).scalar_one()
+            correction_count = conn.execute(
+                text("SELECT COUNT(*) FROM corrections")
+            ).scalar_one()
+        # Declared tables may exist (additive create_all), but migration versions are not recorded.
+        assert "documents" in tables
+        assert "corrections" in tables
+        assert "schema_migrations" in tables
+        assert migration_rows == 0
+        assert doc_count == 1
+        assert correction_count == 1
+    finally:
         reset_db_state()
 
 

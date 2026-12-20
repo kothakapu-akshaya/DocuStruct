@@ -14,6 +14,9 @@ _FACTORY_CACHE: dict[str, sessionmaker[Session]] = {}
 
 
 def _sqlite_pragmas(dbapi_connection, _record) -> None:  # pragma: no cover - driver hook
+    # Disable pysqlite implicit transaction control so SQLAlchemy-managed
+    # BEGIN/ROLLBACK can make DDL migrations atomic.
+    dbapi_connection.isolation_level = None
     cursor = dbapi_connection.cursor()
     try:
         cursor.execute("PRAGMA foreign_keys=ON")
@@ -21,6 +24,10 @@ def _sqlite_pragmas(dbapi_connection, _record) -> None:  # pragma: no cover - dr
         cursor.execute("PRAGMA journal_mode=WAL")
     finally:
         cursor.close()
+
+
+def _sqlite_begin(conn) -> None:  # pragma: no cover - driver hook
+    conn.exec_driver_sql("BEGIN")
 
 
 def _ensure_sqlite_directory(url: str) -> None:
@@ -44,6 +51,7 @@ def get_engine(url: str) -> Engine:
     engine = create_engine(url, connect_args=connect_args, future=True)
     if url.startswith("sqlite"):
         event.listen(engine, "connect", _sqlite_pragmas)
+        event.listen(engine, "begin", _sqlite_begin)
     _ENGINE_CACHE[url] = engine
     return engine
 
@@ -68,7 +76,7 @@ def init_db(url: str) -> dict[str, object]:
     """
 
     from app.core import config as config_module
-    from app.db.migrations import apply_migrations
+    from app.db.migrations import LATEST_SCHEMA_VERSION, apply_migrations
     from app.db.models import Base
 
     engine = get_engine(url)
@@ -76,11 +84,11 @@ def init_db(url: str) -> dict[str, object]:
     if not config_module.get_settings().schema_migrations_enabled:
         return {
             "current_version": 0,
-            "latest_version": 0,
+            "latest_version": LATEST_SCHEMA_VERSION,
             "applied_versions": [],
             "applied_now": [],
             "bootstrapped_versions": [],
-            "pending": [],
+            "pending": list(range(1, LATEST_SCHEMA_VERSION + 1)),
             "skipped": True,
         }
     return apply_migrations(engine)

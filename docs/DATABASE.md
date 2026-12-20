@@ -109,6 +109,13 @@ Current expansion-foundation metadata tables (E02 / #11):
 - `template_versions`: versioned template/schema metadata (`template_id`, `version`, `status`, `schema_json`, checksum/timestamps).
 - `model_artifacts`: model/artifact registry metadata (`name`, `version`, `task`, path/hash/config/metrics/source).
 
+### Migration disabling (controlled recovery)
+
+- `DOCUSTRUCT_SCHEMA_MIGRATIONS_ENABLED=false` skips migration tracking/application in `init_db()`.
+- When disabled, `init_db()` still creates missing declared SQLAlchemy tables (additive `create_all`) but does not record migration versions.
+- The returned status includes `skipped: true` and pending versions; existing data is not modified.
+- Re-enable migrations to apply/record pending migrations normally (idempotent).
+
 ### Migration/rollback notes
 
 - Before upgrading an existing local installation, back up `storage/docustruct.db` and the `storage/` directory (uploads/original files).
