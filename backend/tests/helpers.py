@@ -153,3 +153,56 @@ def pdf_bytes(images: list[Image.Image]) -> bytes:
         pdf.showPage()
     pdf.save()
     return buffer.getvalue()
+
+
+def _handwriting_font(size: int = 84):
+    candidates = [
+        "/usr/share/fonts/opentype/urw-base35/Z003-MediumItalic.otf",
+        "/usr/share/fonts/truetype/freefont/FreeSerifItalic.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Italic.ttf",
+    ]
+    for path in candidates:
+        try:
+            return ImageFont.truetype(path, size)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def _wavy_lines(image: Image.Image, amplitude: int = 10) -> Image.Image:
+    """Apply a deterministic wavy baseline distortion to an L/RGB image."""
+
+    import numpy as np
+
+    arr = np.array(image.convert("L"))
+    out = np.full_like(arr, 255)
+    width = arr.shape[1]
+    for x in range(width):
+        dy = int(round(amplitude * np.sin(x / 40.0)))
+        out[:, x] = np.roll(arr[:, x], dy)
+    return Image.fromarray(out).convert("RGB")
+
+
+def make_handwriting_line(text: str = "Hello world") -> Image.Image:
+    """Synthetic handwriting-like line fixture (no real handwriting used)."""
+
+    image = Image.new("L", (900, 150), 255)
+    draw = ImageDraw.Draw(image)
+    draw.text((30, 25), text, font=_handwriting_font(84), fill=0)
+    return _wavy_lines(image, amplitude=10)
+
+
+def make_mixed_document() -> Image.Image:
+    """Synthetic mixed page: printed header + handwritten line."""
+
+    image = Image.new("RGB", (1100, 420), "white")
+    draw = ImageDraw.Draw(image)
+    regular, bold = _fonts()
+    draw.text((80, 60), GROUND_TRUTH_LINES[0], fill=(0, 0, 0), font=bold)
+    draw.text(
+        (80, 160), GROUND_TRUTH_LINES[1], fill=(0, 0, 0), font=regular
+    )
+    handwritten = make_handwriting_line("Hello world")
+    region = handwritten.crop((0, 0, 900, 150))
+    image.paste(region, (80, 250))
+    return image

@@ -49,8 +49,22 @@ def _make_tesseract() -> OcrEngine:
     return TesseractEngine(tesseract_cmd=get_settings().tesseract_cmd)
 
 
+def _make_handwriting() -> OcrEngine:
+    from app.services.handwriting.engine import TrOcrEngine
+
+    return TrOcrEngine()
+
+
+def _make_mixed() -> OcrEngine:
+    from app.services.handwriting.mixed import MixedOcrEngine
+
+    return MixedOcrEngine()
+
+
 register_engine("rapidocr", _make_rapidocr)
 register_engine("tesseract", _make_tesseract)
+register_engine("handwriting", _make_handwriting)
+register_engine("mixed", _make_mixed)
 
 
 @dataclass
