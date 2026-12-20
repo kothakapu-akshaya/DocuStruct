@@ -4,11 +4,12 @@ Offline intelligent document digitization and structured information extraction 
 
 DocuStruct is a local, CPU-only, single-user web application that turns uploaded images/scanned PDFs into editable, searchable, validated, and exportable records. It combines OCR, a custom-trained document classifier, layout-aware financial extraction, confidence/review flags, and a local SQLite document library.
 
-## Scope (current MVP)
+## Scope (current MVP + expansion)
 
 - **Supported input:** single document upload (JPEG/PNG/common image formats, scanned PDF), bounded limits.
 - **Primary documents:** invoices, bills, receipts.
 - **Secondary:** general printed documents via generic extraction fallback.
+- **Expansion:** templates, schema-driven extraction, handwriting/mixed OCR, MediScript medical templates, custom training workflows.
 - **Offline/local:** runs on localhost after setup; no paid APIs/cloud inference.
 - **No auth / single user / no batch uploads** (by design).
 
@@ -17,8 +18,9 @@ DocuStruct is a local, CPU-only, single-user web application that turns uploaded
 - Upload and process a document (image or scanned PDF).
 - Image quality assessment + adaptive preprocessing (resize/CLAHE/unsharp/deskew as needed).
 - OCR with engine abstraction: **RapidOCR** (default/primary on this host) and **Tesseract** (baseline/fallback).
-- Optional offline CPU **handwriting/mixed OCR prototype** (pretrained TrOCR small, opt-in, disabled by default): [docs/HANDWRITING.md](docs/HANDWRITING.md).
-- Offline **custom model training/evaluation workflow** (validated dataset manifests, CPU handwriting fine-tuning, verified artifacts): [docs/TRAINING.md](docs/TRAINING.md).
+- Optional offline CPU **handwriting/mixed OCR prototype** (pretrained TrOCR small, opt-in, disabled by default): [docs/HANDWRITING.md](docs/HANDWRITING.md). Controlled by `DOCUSTRUCT_ENABLE_HANDWRITING_OCR` feature flag.
+- Offline **custom model training/evaluation workflow** (validated dataset manifests, CPU handwriting fine-tuning, verified artifacts): [docs/TRAINING.md](docs/TRAINING.md). Controlled by `DOCUSTRUCT_ENABLE_TRAINING_WORKFLOWS` feature flag.
+- Template-driven extraction with versioned schemas (`built_in.financial`, `built_in.mediscript`, custom templates): [docs/TEMPLATES.md](docs/TEMPLATES.md). Controlled by `DOCUSTRUCT_ENABLE_TEMPLATE_EXTRACTION` feature flag.
 - Custom-trained scikit-learn classifier (`invoice`, `bill`, `receipt`, `general_document`) with uncertainty/review routing.
 - Layout-aware financial extraction (fields + line items) with evidence bboxes, confidence, and Decimal validation.
 - Generic extraction fallback for non-financial/general documents.
@@ -28,6 +30,7 @@ DocuStruct is a local, CPU-only, single-user web application that turns uploaded
 - Export: CSV, JSON, XLSX, TXT (per-document and filtered library export).
 - Light/dark theme.
 - Reproducible evaluation scripts (synthetic/authorized data; see limitations).
+- MediScript-compatible medical template pack with mandatory human verification gate before export/finalization.
 
 ## Architecture (high level)
 

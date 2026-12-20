@@ -198,3 +198,4 @@ The planned expansion program (E01-E17, issues #10-#26) is governed by [docs/EXP
 - PDF evidence overlay in UI is metadata-only (no rendered PDF canvas overlay).
 - No encryption-at-rest for local DB/files.
 - Real-world OCR/classification/extraction quality not validated on real labeled datasets.
+- Optional expansion pipelines (template-driven extraction, handwriting/mixed OCR, MediScript medical templates, custom training) are opt-in behind feature flags and may add latency/resource usage when enabled.

@@ -135,4 +135,21 @@ flock /tmp/docustruct-heavy.lock ../.venv/bin/python scripts/train_handwriting.p
 ```
 
 See `docs/TRAINING.md` for the manifest schema, artifact verification and
-limitations. Raw reports/checkpoints remain local and ignored.
+limitations. Raw reports/checkpoints remain local and ignored. Controlled by
+`DOCUSTRUCT_ENABLE_TRAINING_WORKFLOWS` feature flag; default `False` preserves
+the processing-only path.
+
+## 7) MediScript medical template evaluation (synthetic/local fixtures)
+
+```bash
+cd backend
+../.venv/bin/python scripts/evaluate_mediscript.py --manifest ../datasets/mediscript/manifest.json \
+  --output-dir ../experiments/mediscript
+```
+
+Evaluates MediScript-compatible medical template extraction on synthetic or
+user-approved local fixtures. Reports CER, WER, field accuracy, and confidence
+calibration. Controlled by `DOCUSTRUCT_ENABLE_TRAINING_WORKFLOWS` feature flag;
+mandatory human verification gate applies before export/finalization. No medical
+samples, PHI, or private datasets are committed to the repo or posted to public
+issues. See `docs/MEDISCRIPT_TEMPLATE.md` for the template definition format.
