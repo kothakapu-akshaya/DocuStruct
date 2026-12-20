@@ -10,9 +10,9 @@ All processing is local. The API has no authentication (single-user local MVP) a
 ## Common behavior
 
 - Upload endpoints accept `multipart/form-data` with file field `file`.
-- Supported uploads: images (common formats including JPEG/PNG) and scanned PDFs.
-- Limits (defaults): max upload 15 MB, max PDF pages 20, max image pixels 40,000,000, PDF render DPI 200 (max 300).
-- Errors are returned as JSON `{"detail": ...}` with appropriate HTTP status codes.
+- Supported uploads: common raster images (PNG, JPEG, TIFF, BMP, WebP, GIF, including multi-frame TIFF/GIF) and scanned PDFs. Format is detected from the bytes, not the filename/MIME type.
+- Limits (defaults): max upload 15 MB (reads are bounded so oversized bodies are not buffered whole), max pages 20 per document, max image pixels 40,000,000 per page, max total pixels 100,000,000 per document, PDF render DPI 200 (max 300), normalized longest side 3000 px.
+- Errors are returned as JSON `{"detail": ...}` with appropriate HTTP status codes; corrupt/unsupported/over-limit inputs fail safely without exposing native decoder details.
 
 ## Endpoints
 
@@ -45,7 +45,9 @@ Form fields:
 - `preprocess` (optional, default `true`)
 - `language` (optional, default `en`)
 
-Returns OCR result with pages/lines/tokens, bboxes, confidences, quality/preprocess metadata.
+Returns OCR result with pages/lines/tokens, bboxes, confidences, quality/preprocess metadata, and per-page ingestion metadata.
+
+Top-level `ingestion` records document provenance (`source_type`, `format`, `file_size`, `page_count`, `total_pixels`, enforced `limits`, and per-page metadata). Each `pages[]` entry includes `metadata` with `index`, `source_type`, `format`, `width`/`height`, original size, `dpi`, PDF `render` info (`dpi`/`scale`), rotation applied, and normalization scale.
 
 Errors: `400` unknown engine, `422` invalid document, `503` engine unavailable.
 
@@ -84,7 +86,7 @@ Runs full pipeline: OCR -> classification -> extraction/validation.
 Form fields: `file`, `engine` (default `rapidocr`), `preprocess` (default `true`), `language` (default `en`).
 
 Response includes:
-- original OCR (`ocr.pages[].lines/tokens/bboxes/confidence`)
+- original OCR (`ocr.pages[].lines/tokens/bboxes/confidence`, per-page ingestion `metadata`, and top-level `ocr.ingestion` provenance)
 - classification result
 - extraction result (`fields`, `line_items`, `validation`, `review`, `confidence`, `generic` for generic route)
 - processing timings

@@ -5,7 +5,9 @@ from __future__ import annotations
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
+from app.core import config as config_module
 from app.services import ocr as ocr_service
+from app.services.ingestion import read_upload_bounded
 
 router = APIRouter(tags=["ocr"])
 
@@ -29,8 +31,10 @@ async def run_ocr_endpoint(
             detail=f"engine {engine!r} is not available; choose from {available}",
         )
 
-    data = await file.read()
     try:
+        data = await read_upload_bounded(
+            file, max_bytes=config_module.get_settings().max_upload_bytes
+        )
         result = await run_in_threadpool(
             ocr_service.run_ocr,
             data,

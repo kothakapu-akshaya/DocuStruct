@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from app.services.documents import DocumentError, load_document
+from app.services.ingestion import (
+    DEFAULT_MAX_TOTAL_PIXELS,
+    DocumentError,
+    load_document,
+)
 from app.services.ocr.base import (
     OcrEngine,
     OcrEngineError,
@@ -57,12 +61,14 @@ class PageOcrResult:
     quality: QualityReport
     preprocessing: PreprocessResult
     ocr: OcrResult
+    metadata: dict[str, object] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
         return {
             "index": self.index,
             "width": self.width,
             "height": self.height,
+            "metadata": dict(self.metadata),
             "quality": self.quality.to_dict(),
             "preprocessing": self.preprocessing.to_dict(),
             "ocr": self.ocr.to_dict(),
@@ -76,6 +82,7 @@ class OcrRun:
     source_type: str
     pages: list[PageOcrResult] = field(default_factory=list)
     duration_ms: float = 0.0
+    ingestion: dict[str, object] = field(default_factory=dict)
 
     @property
     def page_count(self) -> int:
@@ -88,6 +95,7 @@ class OcrRun:
             "source_type": self.source_type,
             "page_count": self.page_count,
             "duration_ms": round(self.duration_ms, 2),
+            "ingestion": dict(self.ingestion),
             "pages": [page.to_dict() for page in self.pages],
         }
 
@@ -118,6 +126,12 @@ def run_ocr(
         max_pdf_pages=cfg.max_pdf_pages,
         pdf_render_dpi=cfg.pdf_render_dpi,
         max_render_dpi=cfg.max_render_dpi,
+        max_total_pixels=getattr(
+            cfg, "ingestion_max_total_pixels", DEFAULT_MAX_TOTAL_PIXELS
+        ),
+        normalize_max_side=getattr(
+            cfg, "ingestion_normalize_max_side", cfg.preprocess_max_side
+        ),
     )
 
     start = time.perf_counter()
@@ -142,6 +156,7 @@ def run_ocr(
                 quality=quality,
                 preprocessing=pre,
                 ocr=ocr,
+                metadata=page.to_metadata(),
             )
         )
 
@@ -151,4 +166,5 @@ def run_ocr(
         source_type=document.source_type,
         pages=page_results,
         duration_ms=(time.perf_counter() - start) * 1000.0,
+        ingestion=document.to_dict(),
     )
