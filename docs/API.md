@@ -93,32 +93,73 @@ Response includes:
 
 Errors: `400` unknown engine, `422` invalid doc/text, `503` OCR/model unavailable.
 
+#### `POST /api/processing/calibration/observations`
+Stores one confidence calibration observation (#23).
+
+JSON body: `document_id` (optional; derives the predicted label and confidence
+from the stored record), `predicted_label`, `actual_label`, `confidence` (0-1),
+`source`. Response `201` with the stored observation. Observations stay local.
+
+#### `GET /api/processing/calibration`
+Reliability bins and ECE inputs derived from the stored observations (#23).
+
+Query params: `bins` (1-100, default 10), `document_id` (optional filter).
+Response includes `reliability_bins`, `observations`, `labelled_observations`
+and `ece`; `ece` is `null` until labelled observations exist (never fabricated).
+
 ### Document library (persistent)
 
 #### `POST /api/documents`
 Processes and stores a document.
 
-Form fields: same as `/api/processing/process`.
+Form fields: same as `/api/processing/process`, plus:
+- `template_id` (optional) — v2 template selection: a stored/built-in template id
+  (`built_in.financial`, `built_in.mediscript`, custom ids) or the pseudo id
+  `generic` for the classification-independent generic profile. Omitting it
+  keeps the original MVP extraction path unchanged. Requires
+  `DOCUSTRUCT_ENABLE_TEMPLATE_EXTRACTION=true`.
+- `template_version` (optional) — pin a specific template version.
+- `handwriting` (optional, default `false`) — route pages through the mixed
+  printed/handwritten OCR engine from #19 (fails closed when that engine is
+  not available).
 
-Response: stored document detail (summary + original/current extraction + OCR + corrections).
+Response: stored document detail (summary + original/current extraction + OCR +
+corrections + persistent `full_text` + `template_id`/`template_version`).
 
 #### `GET /api/documents`
 Lists/searches documents (paginated).
 
 Query params:
-- `q` (search text)
+- `q` (search text: file name, OCR/full text, field and table values)
 - `category` (`invoice|bill|receipt|general_document`)
 - `financial` (`true|false`)
 - `validation_status` (`ok|mismatch|insufficient_data|not_applicable`)
 - `review_required` (`true|false`)
 - `source_type` (`image|pdf`)
 - `date_from`, `date_to` (YYYY-MM-DD)
+- `template_id` (structured filter on the template used for processing)
+- `field_name`, `field_value` (structured dynamic/template field filter;
+  `field_name` alone matches documents where that field exists;
+  `field_value` without `field_name` is rejected with `422`)
 - `sort` (`created_at|updated_at|filename|category|validation_status`, default `created_at`)
 - `order` (`asc|desc`, default `desc`)
 - `limit` (1-100, default 20)
 - `offset` (default 0)
 
 Response: `items`, `total`, `limit`, `offset`, `page`, `pages`.
+
+#### `GET /api/documents/review`
+Review queue: records needing human review, each with stable `reason_codes`
+(low confidence, missing required fields, validation failures, table flags,
+medical verification required). Nothing is auto-accepted.
+
+Query params: `reason` (filter by one code), `limit`, `offset`.
+Response: same pagination envelope as the list endpoint.
+
+#### `GET /api/documents/{document_id}/audit`
+Append-only audit trail: `processed` and `correction` events with the
+template id/version, output schema version and model version used, plus the
+correction batch summary.
 
 #### `GET /api/documents/export`
 Exports filtered library as a file.
@@ -154,15 +195,23 @@ JSON body:
   "line_items": [
     {"index": 0, "amount": "20.00", "description": "Item A"}
   ],
+  "table_cells": [
+    {"table": "medicines", "row": 0, "column": "days", "value": "7"}
+  ],
   "reason": "manual review"
 }
 ```
 
 Notes:
 - `category` is optional.
-- `fields` targets extraction fields (e.g. merchant, document_id, document_date, total...).
+- `fields` targets extraction fields (e.g. merchant, document_id, document_date, total...)
+  and also dynamic/template fields.
 - `line_items` requires `index` and at least one changed value.
+- `table_cells` targets one dynamic table cell (`table`, `row`, `column`) and is
+  recorded append-only like every other correction.
 - Original extraction/OCR remain unchanged; corrected values appear in `current_extraction`.
+- Relevant value corrections on a medical document invalidate the recorded
+  human verification (export/finalization require re-verification).
 
 #### `GET /api/documents/{document_id}/corrections`
 Returns append-only correction history.

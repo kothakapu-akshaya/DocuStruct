@@ -43,7 +43,8 @@ class _VerifyRequest(BaseModel):
 class _FinalizeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    extraction: dict[str, Any]
+    extraction: dict[str, Any] | None = None
+    document_id: str | None = Field(default=None, max_length=36)
 
 
 def _clean_reviewer(value: str) -> str:
@@ -174,11 +175,78 @@ def medical_verification_status(
     }
 
 
+def _finalize_document(db: Session, document_id: str) -> dict[str, Any]:
+    """Finalization gate for a persisted medical document (#21/#22)."""
+
+    from app.db.repository import get_document
+
+    document = get_document(db, document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail="document not found")
+    block = medical_service.document_medical_block(document)
+    if block is None:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "not_a_medical_document",
+                "message": "document carries no medical extraction block",
+            },
+        )
+    uncertain_ids = [
+        str(entry.get("id")) for entry in block.get("uncertain_entries", [])
+    ]
+    record = medical_service.find_verification(db, "document", document.id)
+    if record is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "medical_verification_required",
+                "message": medical_service.MEDICAL_POLICY,
+                "document_id": document.id,
+                "uncertain_entries": uncertain_ids,
+            },
+        )
+    covered = medical_service.missing_acknowledgements(
+        uncertain_ids, medical_service.verification_to_dict(record)["acknowledged"]
+    )
+    if covered:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "medical_verification_stale",
+                "message": (
+                    "the recorded verification does not cover the current "
+                    "uncertain entries; re-verify the updated document"
+                ),
+                "document_id": document.id,
+                "unacknowledged": covered,
+            },
+        )
+    return {
+        "finalized": True,
+        "document_id": document.id,
+        "template_id": block.get("template_id"),
+        "uncertain_entries": uncertain_ids,
+        "verification": medical_service.verification_to_dict(record),
+        "export_allowed": True,
+    }
+
+
 @router.post(
     "/processing/medical/finalize",
     summary="Finalize a medical extraction (blocked without human verification)",
 )
 def finalize_medical(request: _FinalizeRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
+    if request.document_id and request.extraction is None:
+        return _finalize_document(db, request.document_id)
+    if request.extraction is None:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "extraction_payload_required",
+                "message": "provide an extraction payload or a document_id",
+            },
+        )
     payload = request.extraction
     try:
         uncertain_ids = medical_service.payload_uncertain_ids(payload)
