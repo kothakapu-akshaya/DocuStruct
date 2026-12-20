@@ -18,6 +18,10 @@ from app.services.ocr.base import (
 )
 from app.services.ocr.rapidocr_engine import RapidOcrEngine
 from app.services.ocr.tesseract_engine import TesseractEngine
+from app.services.ocr.layout_coords import (
+    OcrCoordMap,
+    compute_coord_map,
+)
 from app.services.ocr.types import BBox, OcrLine, OcrResult, OcrToken
 from app.services.preprocess import PreprocessResult, preprocess
 from app.services.quality import QualityReport, assess_quality
@@ -30,11 +34,13 @@ __all__ = [
     "OcrLine",
     "OcrResult",
     "OcrToken",
+    "OcrCoordMap",
     "PageOcrResult",
     "OcrRun",
     "available_engines",
     "get_engine",
     "register_engine",
+    "compute_coord_map",
     "run_ocr",
 ]
 
@@ -75,10 +81,11 @@ class PageOcrResult:
     quality: QualityReport
     preprocessing: PreprocessResult
     ocr: OcrResult
+    coord_map: OcrCoordMap | None = None
     metadata: dict[str, object] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        base = {
             "index": self.index,
             "width": self.width,
             "height": self.height,
@@ -87,6 +94,16 @@ class PageOcrResult:
             "preprocessing": self.preprocessing.to_dict(),
             "ocr": self.ocr.to_dict(),
         }
+        if self.coord_map is not None:
+            base["coord_map"] = {
+                "scale": self.coord_map.scale,
+                "rotation": self.coord_map.rotation,
+                "original_width": self.coord_map.original_width,
+                "original_height": self.coord_map.original_height,
+                "normalized_width": self.coord_map.normalized_width,
+                "normalized_height": self.coord_map.normalized_height,
+            }
+        return base
 
 
 @dataclass
@@ -162,6 +179,7 @@ def run_ocr(
         else:
             pre = PreprocessResult(image=page.image, steps=("none",))
         ocr = engine.recognize(pre.image, language=language)
+        coord_map = compute_coord_map(page)
         page_results.append(
             PageOcrResult(
                 index=page.index,
@@ -170,6 +188,7 @@ def run_ocr(
                 quality=quality,
                 preprocessing=pre,
                 ocr=ocr,
+                coord_map=coord_map,
                 metadata=page.to_metadata(),
             )
         )
