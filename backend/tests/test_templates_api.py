@@ -348,7 +348,10 @@ def test_list_filters_by_status_search_and_disabled(client) -> None:
     assert {i["template_id"] for i in all_items} >= {"test.alpha", "test.beta"}
 
     active = test_client.get("/api/templates", params={"status": "active"}).json()["items"]
-    assert {i["template_id"] for i in active} == {"built_in.financial"}
+    assert {i["template_id"] for i in active} == {
+        "built_in.financial",
+        "built_in.mediscript",
+    }
 
     disabled = test_client.get("/api/templates", params={"status": "disabled"}).json()["items"]
     assert {i["template_id"] for i in disabled} == {"test.beta"}
