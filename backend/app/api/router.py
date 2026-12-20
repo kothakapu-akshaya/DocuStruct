@@ -11,6 +11,7 @@ from app.api.routes import (
     documents,
     extraction,
     health,
+    medical,
     ocr,
     processing,
     templates,
@@ -24,5 +25,6 @@ api_router.include_router(processing.router)
 api_router.include_router(documents.router)
 api_router.include_router(templates.router)
 api_router.include_router(extraction.router)
+api_router.include_router(medical.router)
 
 __all__ = ["api_router"]

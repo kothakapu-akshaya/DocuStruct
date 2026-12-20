@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from app.core import config as config_module
 from app.db.session import get_db
 from app.services import classification as classifier
+from app.services import medical as medical_service
 from app.services import ocr as ocr_service
 from app.services.extraction.financial_adapter import (
     FINANCIAL_TEMPLATE_ID,
@@ -229,6 +230,15 @@ async def extract(
         review["reasons"] = reasons
         review["classification"] = classification_meta
         result.review = review
+
+    if medical_service.is_medical_schema(schema):
+        # MediScript/medical templates always carry an explicit verification
+        # block: uncertain entries are listed and finalization/export stay
+        # blocked until a human records verification (#21).
+        medical_service.annotate_medical_result(result, schema, template_id=template_id)
+        block = dict(result.review["medical"])
+        return {"kind": "template", **result.to_dict(), "medical": block}
+
     return {"kind": "template", **result.to_dict()}
 
 

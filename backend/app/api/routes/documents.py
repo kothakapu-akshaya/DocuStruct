@@ -27,6 +27,7 @@ from app.db import repository
 from app.db.session import get_db
 from app.services import classification as classifier
 from app.services import library
+from app.services import medical as medical_service
 from app.services.classification.labels import LABELS
 from app.services.export import EXPORT_FORMATS, export_filename, export_records
 from app.services.ingestion import read_upload_bounded
@@ -65,6 +66,52 @@ class DocumentPatch(BaseModel):
         "invoice", "bill", "receipt", "general_document"
     ] | None = None
     reason: str | None = Field(default=None, max_length=500)
+
+
+def _require_medical_export_allowed(db: Session, documents) -> None:
+    """Block export of medical documents lacking full human verification (#21).
+
+    A document whose stored extraction carries a ``medical`` block may only be
+    exported once a human verification record exists and covers every
+    uncertain entry of that block. Nothing is auto-approved.
+    """
+
+    blocked: list[dict[str, object]] = []
+    for document in documents:
+        block = medical_service.document_medical_block(document)
+        if block is None:
+            continue
+        ids = [str(entry.get("id")) for entry in block.get("uncertain_entries", [])]
+        record = medical_service.find_verification(db, "document", document.id)
+        if record is None:
+            blocked.append(
+                {
+                    "document_id": document.id,
+                    "reason": "verification_missing",
+                    "uncertain_entries": ids,
+                }
+            )
+            continue
+        covered = medical_service.missing_acknowledgements(
+            ids, medical_service.verification_to_dict(record)["acknowledged"]
+        )
+        if covered:
+            blocked.append(
+                {
+                    "document_id": document.id,
+                    "reason": "verification_incomplete",
+                    "unacknowledged": covered,
+                }
+            )
+    if blocked:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "medical_verification_required",
+                "message": medical_service.MEDICAL_POLICY,
+                "documents": blocked,
+            },
+        )
 
 
 def _query_filters(
@@ -285,6 +332,7 @@ def export_library(
             ),
         )
     records = [library.export_record(item) for item in documents]
+    _require_medical_export_allowed(db, documents)
     payload, media_type, extension = export_records(records, format)
     filename = export_filename(extension)
     return Response(
@@ -410,6 +458,7 @@ def export_document(
             detail=f"unsupported export format {format!r}; choose from {list(EXPORT_FORMATS)}",
         )
     document = _get_or_404(db, document_id)
+    _require_medical_export_allowed(db, [document])
     record = library.export_record(document, include_ocr=True)
     payload, media_type, extension = export_records([record], format)
     filename = export_filename(extension, document.id)

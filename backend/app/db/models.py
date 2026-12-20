@@ -12,6 +12,7 @@ not change existing extraction behavior.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 
 from sqlalchemy import Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
@@ -167,10 +168,51 @@ class ModelArtifact(Base):
     created_at: Mapped[str] = mapped_column(String(32), nullable=False)
 
 
+class MedicalVerification(Base):
+    """Human verification record gating medical finalization/export (#21).
+
+    Created only by a human reviewer through the medical verification API.
+    Rows are keyed by scope: ``document`` (subject_id = document id) or
+    ``extraction`` (subject_id = payload fingerprint), so re-extraction or
+    value edits invalidate the record implicitly.
+    """
+
+    __tablename__ = "medical_verifications"
+    __table_args__ = (
+        UniqueConstraint(
+            "scope", "subject_id", name="uq_medical_verifications_scope_subject"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scope: Mapped[str] = mapped_column(String(16), nullable=False)
+    subject_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    template_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    reviewed_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    acknowledged_json: Mapped[str] = mapped_column(
+        Text, nullable=False, default="[]"
+    )
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "scope": self.scope,
+            "subject_id": self.subject_id,
+            "template_id": self.template_id,
+            "reviewed_by": self.reviewed_by,
+            "acknowledged": json.loads(self.acknowledged_json or "[]"),
+            "notes": self.notes,
+            "created_at": self.created_at,
+        }
+
+
 __all__ = [
     "Base",
     "Correction",
     "Document",
+    "MedicalVerification",
     "ModelArtifact",
     "SchemaMigration",
     "TemplateVersion",
