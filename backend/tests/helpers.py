@@ -279,3 +279,59 @@ def pdf_bytes(images: list[Image.Image]) -> bytes:
         pdf.showPage()
     pdf.save()
     return buffer.getvalue()
+
+def ocr_from_lines(
+    lines: list[str],
+    *,
+    confidence: float = 0.96,
+    line_height: int = 40,
+    char_width: int = 12,
+    left: int = 50,
+    top: int = 50,
+):
+    """Build a synthetic OcrResult with deterministic monospace geometry.
+
+    This exercises the layout-aware extractor without running an OCR engine.
+    """
+
+    from app.services.ocr.types import BBox, OcrLine, OcrResult, OcrToken
+
+    result: list[OcrLine] = []
+    for index, text in enumerate(lines):
+        if not text:
+            continue
+        tokens: list[OcrToken] = []
+        cursor = 0
+        for word in text.split():
+            start = text.find(word, cursor)
+            if start < 0:
+                start = cursor
+            cursor = start + len(word)
+            x0 = left + start * char_width
+            tokens.append(
+                OcrToken(
+                    text=word,
+                    confidence=confidence,
+                    bbox=BBox(
+                        x0,
+                        top + index * line_height,
+                        x0 + len(word) * char_width,
+                        top + index * line_height + line_height - 8,
+                    ),
+                )
+            )
+        bbox = BBox(
+            left,
+            top + index * line_height,
+            left + max(1, len(text)) * char_width,
+            top + index * line_height + line_height - 8,
+        )
+        result.append(
+            OcrLine(
+                text=text,
+                confidence=confidence,
+                bbox=bbox,
+                tokens=tuple(tokens),
+            )
+        )
+    return OcrResult(engine="synthetic", lines=result, duration_ms=1.0)
